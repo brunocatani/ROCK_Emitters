@@ -4,6 +4,7 @@
 
 #include <ShlObj.h>
 
+#include <charconv>
 #include <cctype>
 #include <fstream>
 
@@ -14,10 +15,14 @@ namespace rock_emitters
         constexpr std::string_view kMainSection = "Main";
         constexpr std::uintmax_t kMaximumIniBytes = 64 * 1024;
         constexpr std::string_view kDefaultIni =
-            "; ROCK Emitters universal muzzle-ray test.\n"
+            "; ROCK Emitters dynamic laser-dot test.\n"
             "; This file is polled live; changes apply within about 250 ms.\n"
             "[Main]\n"
-            "bEnabled = true\n";
+            "bEnabled = true\n"
+            "bDotEnabled = true\n"
+            "bDebugVisualizer = false\n"
+            "fDotRadius = 0.55\n"
+            "fDotSurfaceOffset = 0.05\n";
 
         [[nodiscard]] std::string trim(const std::string_view value)
         {
@@ -70,6 +75,22 @@ namespace rock_emitters
             }
             return false;
         }
+
+        [[nodiscard]] bool parseFloat(
+            const std::string_view raw,
+            float& value) noexcept
+        {
+            const auto* begin = raw.data();
+            const auto* end = raw.data() + raw.size();
+            const auto result = std::from_chars(
+                begin,
+                end,
+                value,
+                std::chars_format::general);
+            return result.ec == std::errc{} &&
+                   result.ptr == end &&
+                   std::isfinite(value);
+        }
     }
 
     std::filesystem::path EmitterConfig::resolvePath() noexcept
@@ -112,7 +133,7 @@ namespace rock_emitters
         return FileStamp{ writeTime, size };
     }
 
-    std::optional<bool> EmitterConfig::parseEnabled(
+    std::optional<EmitterSettings> EmitterConfig::parseSettings(
         const std::filesystem::path& path,
         std::string& error) noexcept
     {
@@ -123,10 +144,14 @@ namespace rock_emitters
                 return std::nullopt;
             }
 
-            bool enabled = true;
+            EmitterSettings settings{};
             bool inMain = false;
             bool mainSeen = false;
             bool enabledSeen = false;
+            bool dotEnabledSeen = false;
+            bool debugVisualizerSeen = false;
+            bool dotRadiusSeen = false;
+            bool dotSurfaceOffsetSeen = false;
             std::string line;
             std::size_t lineNumber = 0;
             while (std::getline(input, line)) {
@@ -169,20 +194,87 @@ namespace rock_emitters
                 }
                 const auto key = trim(
                     std::string_view(normalized).substr(0, separator));
-                if (!equalsIgnoreCase(key, "bEnabled")) {
-                    continue;
-                }
-                if (enabledSeen) {
-                    error = "duplicate [Main] bEnabled entry";
-                    return std::nullopt;
-                }
                 const auto value = trim(
                     std::string_view(normalized).substr(separator + 1));
-                if (!parseBool(value, enabled)) {
-                    error = "invalid [Main] bEnabled value";
-                    return std::nullopt;
+
+                if (equalsIgnoreCase(key, "bEnabled")) {
+                    if (enabledSeen) {
+                        error = "duplicate [Main] bEnabled entry";
+                        return std::nullopt;
+                    }
+                    if (!parseBool(value, settings.enabled)) {
+                        error = "invalid [Main] bEnabled value";
+                        return std::nullopt;
+                    }
+                    enabledSeen = true;
+                } else if (equalsIgnoreCase(key, "bDotEnabled")) {
+                    if (dotEnabledSeen) {
+                        error =
+                            "duplicate [Main] bDotEnabled entry";
+                        return std::nullopt;
+                    }
+                    if (!parseBool(value, settings.dotEnabled)) {
+                        error =
+                            "invalid [Main] bDotEnabled value";
+                        return std::nullopt;
+                    }
+                    dotEnabledSeen = true;
+                } else if (equalsIgnoreCase(
+                               key,
+                               "bDebugVisualizer")) {
+                    if (debugVisualizerSeen) {
+                        error =
+                            "duplicate [Main] "
+                            "bDebugVisualizer entry";
+                        return std::nullopt;
+                    }
+                    if (!parseBool(
+                            value,
+                            settings.debugVisualizer)) {
+                        error =
+                            "invalid [Main] "
+                            "bDebugVisualizer value";
+                        return std::nullopt;
+                    }
+                    debugVisualizerSeen = true;
+                } else if (equalsIgnoreCase(key, "fDotRadius")) {
+                    if (dotRadiusSeen) {
+                        error =
+                            "duplicate [Main] fDotRadius entry";
+                        return std::nullopt;
+                    }
+                    if (!parseFloat(
+                            value,
+                            settings.dotRadiusGame) ||
+                        settings.dotRadiusGame < 0.05f ||
+                        settings.dotRadiusGame > 4.0f) {
+                        error =
+                            "[Main] fDotRadius must be finite and "
+                            "within [0.05, 4.0]";
+                        return std::nullopt;
+                    }
+                    dotRadiusSeen = true;
+                } else if (equalsIgnoreCase(
+                               key,
+                               "fDotSurfaceOffset")) {
+                    if (dotSurfaceOffsetSeen) {
+                        error =
+                            "duplicate [Main] "
+                            "fDotSurfaceOffset entry";
+                        return std::nullopt;
+                    }
+                    if (!parseFloat(
+                            value,
+                            settings.dotSurfaceOffsetGame) ||
+                        settings.dotSurfaceOffsetGame < 0.001f ||
+                        settings.dotSurfaceOffsetGame > 0.5f) {
+                        error =
+                            "[Main] fDotSurfaceOffset must be "
+                            "finite and within [0.001, 0.5]";
+                        return std::nullopt;
+                    }
+                    dotSurfaceOffsetSeen = true;
                 }
-                enabledSeen = true;
             }
 
             if (!input.eof()) {
@@ -193,7 +285,7 @@ namespace rock_emitters
                 error = "[Main] must contain bEnabled exactly once";
                 return std::nullopt;
             }
-            return enabled;
+            return settings;
         } catch (const std::exception& exception) {
             error = exception.what();
             return std::nullopt;
@@ -201,6 +293,57 @@ namespace rock_emitters
             error = "unknown parse failure";
             return std::nullopt;
         }
+    }
+
+    EmitterSettings EmitterConfig::snapshot() const noexcept
+    {
+        for (;;) {
+            const auto before =
+                _settingsRevision.load(std::memory_order_acquire);
+            if ((before & 1u) != 0) {
+                continue;
+            }
+
+            const EmitterSettings settings{
+                .enabled =
+                    _enabled.load(std::memory_order_relaxed),
+                .dotEnabled =
+                    _dotEnabled.load(std::memory_order_relaxed),
+                .debugVisualizer =
+                    _debugVisualizer.load(
+                        std::memory_order_relaxed),
+                .dotRadiusGame =
+                    _dotRadiusGame.load(std::memory_order_relaxed),
+                .dotSurfaceOffsetGame =
+                    _dotSurfaceOffsetGame.load(
+                        std::memory_order_relaxed),
+            };
+            const auto after =
+                _settingsRevision.load(std::memory_order_acquire);
+            if (before == after) {
+                return settings;
+            }
+        }
+    }
+
+    void EmitterConfig::publish(
+        const EmitterSettings& settings) noexcept
+    {
+        _settingsRevision.fetch_add(1, std::memory_order_acq_rel);
+        _enabled.store(settings.enabled, std::memory_order_relaxed);
+        _dotEnabled.store(
+            settings.dotEnabled,
+            std::memory_order_relaxed);
+        _debugVisualizer.store(
+            settings.debugVisualizer,
+            std::memory_order_relaxed);
+        _dotRadiusGame.store(
+            settings.dotRadiusGame,
+            std::memory_order_relaxed);
+        _dotSurfaceOffsetGame.store(
+            settings.dotSurfaceOffsetGame,
+            std::memory_order_relaxed);
+        _settingsRevision.fetch_add(1, std::memory_order_release);
     }
 
     bool EmitterConfig::ensureDefaultFile() noexcept
@@ -235,7 +378,7 @@ namespace rock_emitters
     {
         _observedStamp = stamp;
         std::string error;
-        const auto parsed = parseEnabled(_path, error);
+        const auto parsed = parseSettings(_path, error);
         if (!parsed) {
             logger::warn(
                 "ROCK Emitters config {} rejected; retaining the last valid "
@@ -245,12 +388,18 @@ namespace rock_emitters
             return;
         }
 
-        _enabled.store(*parsed, std::memory_order_release);
+        publish(*parsed);
         _missingFileLogged = false;
         logger::info(
-            "ROCK Emitters config {}: universal muzzle ray {}.",
+            "ROCK Emitters config {}: enabled={}, dot={}, "
+            "debugVisualizer={}, radius={:.3f}, "
+            "surfaceOffset={:.3f}.",
             initialLoad ? "loaded" : "reloaded",
-            *parsed ? "enabled" : "disabled");
+            parsed->enabled,
+            parsed->dotEnabled,
+            parsed->debugVisualizer,
+            parsed->dotRadiusGame,
+            parsed->dotSurfaceOffsetGame);
     }
 
     void EmitterConfig::initialize() noexcept

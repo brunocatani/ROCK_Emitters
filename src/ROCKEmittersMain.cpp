@@ -133,8 +133,9 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(
 
         rock_emitters::LaserRuntime::get().start();
         rock_emitters::logger::info(
-            "ROCK Emitters loaded; waiting for ROCK V1 muzzle, world-raycast, "
-            "and debug-overlay services.");
+            "ROCK Emitters loaded; waiting for ROCK V1 muzzle and "
+            "world-raycast services. Native surface-dot rendering is "
+            "enabled independently from the optional debug visualizer.");
         return true;
     } catch (const std::exception& error) {
         reportPluginBoundaryFailure("F4SEPlugin_Load", error.what());

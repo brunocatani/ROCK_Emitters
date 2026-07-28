@@ -1,3 +1,4 @@
+#include "runtime/LaserDotPolicy.h"
 #include "runtime/MuzzleRayPolicy.h"
 
 #include <cmath>
@@ -87,6 +88,98 @@ int main()
             0.0f,
             ray),
         "A non-positive ray distance must fail closed.",
+        ok);
+
+    using rock_emitters::laser_dot_policy::LaserDotPose;
+    using rock_emitters::laser_dot_policy::buildLaserDotPose;
+
+    LaserDotPose dotPose{};
+    expect(
+        buildLaserDotPose(
+            { 10.0f, 20.0f, 30.0f },
+            { 0.0f, 0.0f, 2.0f },
+            { 0.0f, 0.0f, -4.0f },
+            0.55f,
+            0.05f,
+            dotPose),
+        "A finite hit must build a surface-aligned laser-dot pose.",
+        ok);
+    expect(
+        near(dotPose.centerGame.x, 10.0f) &&
+            near(dotPose.centerGame.y, 20.0f) &&
+            near(dotPose.centerGame.z, 30.05f) &&
+            near(dotPose.radiusGame, 0.55f),
+        "The dot center must receive only the configured normal offset.",
+        ok);
+    const auto dotProduct =
+        [](const Vec3& left, const Vec3& right) noexcept {
+            return left.x * right.x +
+                   left.y * right.y +
+                   left.z * right.z;
+        };
+    expect(
+        near(dotProduct(dotPose.tangentX, dotPose.tangentX), 1.0f) &&
+            near(dotProduct(dotPose.tangentY, dotPose.tangentY), 1.0f) &&
+            near(dotProduct(dotPose.normal, dotPose.normal), 1.0f) &&
+            near(dotProduct(dotPose.tangentX, dotPose.tangentY), 0.0f) &&
+            near(dotProduct(dotPose.tangentX, dotPose.normal), 0.0f) &&
+            near(dotProduct(dotPose.tangentY, dotPose.normal), 0.0f),
+        "The dot basis must be finite and orthonormal.",
+        ok);
+
+    expect(
+        buildLaserDotPose(
+            { 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, -1.0f },
+            { 0.0f, 0.0f, -1.0f },
+            1.0f,
+            0.1f,
+            dotPose) &&
+            near(dotPose.normal.z, 1.0f) &&
+            near(dotPose.centerGame.z, 0.1f),
+        "A back-facing reported normal must flip against the incoming ray.",
+        ok);
+    expect(
+        buildLaserDotPose(
+            { 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, -1.0f },
+            1.0f,
+            0.1f,
+            dotPose) &&
+            near(dotPose.normal.z, 1.0f),
+        "A missing hit normal must fall back to the reverse ray direction.",
+        ok);
+    expect(
+        !buildLaserDotPose(
+            {
+                std::numeric_limits<float>::quiet_NaN(),
+                0.0f,
+                0.0f,
+            },
+            { 0.0f, 0.0f, 1.0f },
+            { 0.0f, 0.0f, -1.0f },
+            1.0f,
+            0.1f,
+            dotPose),
+        "A non-finite hit point must fail closed.",
+        ok);
+    expect(
+        !buildLaserDotPose(
+            { 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 1.0f },
+            { 0.0f, 0.0f, -1.0f },
+            0.0f,
+            0.1f,
+            dotPose) &&
+            !buildLaserDotPose(
+                { 0.0f, 0.0f, 0.0f },
+                { 0.0f, 0.0f, 1.0f },
+                { 0.0f, 0.0f, -1.0f },
+                1.0f,
+                -0.1f,
+                dotPose),
+        "Non-positive radius and negative surface offset must fail closed.",
         ok);
 
     return ok ? 0 : 1;

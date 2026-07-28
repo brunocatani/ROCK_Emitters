@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "runtime/LaserRuntime.h"
+#include "runtime/LaserDotPolicy.h"
 #include "runtime/MuzzleRayPolicy.h"
 
 namespace rock_emitters
@@ -243,8 +244,9 @@ namespace rock_emitters
             callbackToken,
             std::memory_order_release);
         logger::info(
-            "Connected to ROCK V1: owner={}, callback={}; one exact-origin "
-            "muzzle ray will be queried per enabled frame.",
+            "Connected to ROCK V1: owner={}, callback={}; the native "
+            "surface dot and optional debug visualizer share one "
+            "exact-origin muzzle ray per enabled frame.",
             handle.ownerToken,
             callbackToken);
         return true;
@@ -305,26 +307,42 @@ namespace rock_emitters
                 false,
                 std::memory_order_acq_rel)) {
             clearOverlay();
+            _laserDot.reset();
+            _worldGeneration = 0;
             resetWeaponState();
         }
 
-        if (!_config.enabled() ||
+        if (_worldGeneration != snapshot.worldGeneration) {
+            clearOverlay();
+            _laserDot.reset();
+            resetWeaponState();
+            _worldGeneration = snapshot.worldGeneration;
+        }
+
+        const auto settings = _config.snapshot();
+        if (!settings.enabled ||
+            (!settings.dotEnabled &&
+             !settings.debugVisualizer) ||
             snapshot.providerReady == 0 ||
             snapshot.menuBlocking != 0 ||
             snapshot.configBlocking != 0 ||
             snapshot.weaponGenerationKey == 0) {
             clearOverlay();
+            _laserDot.hide();
             resetWeaponState();
             return;
         }
 
         if (_weaponGenerationKey != snapshot.weaponGenerationKey) {
             clearOverlay();
+            _laserDot.hide();
             resetWeaponState();
             _weaponGenerationKey = snapshot.weaponGenerationKey;
             logger::info(
-                "Weapon generation {}: universal muzzle ray active.",
-                _weaponGenerationKey);
+                "Weapon generation {}: laser dot={}, debug visualizer={}.",
+                _weaponGenerationKey,
+                settings.dotEnabled,
+                settings.debugVisualizer);
         }
 
         RockProviderEquippedWeaponGripStateV1 weaponState{};
@@ -341,6 +359,7 @@ namespace rock_emitters
             weaponState.weaponGenerationKey !=
                 snapshot.weaponGenerationKey) {
             clearOverlay();
+            _laserDot.hide();
             return;
         }
 
@@ -351,6 +370,7 @@ namespace rock_emitters
                 kLaserMaximumDistanceGame,
                 ray)) {
             clearOverlay();
+            _laserDot.hide();
             return;
         }
 
@@ -379,6 +399,7 @@ namespace rock_emitters
             static_cast<int>(raycastResult);
         if (raycastResult != RockProviderResultV1::Ok) {
             clearOverlay();
+            _laserDot.hide();
             if (_lastRaycastResult != raycastResultValue) {
                 logger::warn(
                     "World raycast unavailable (result {}).",
@@ -389,6 +410,36 @@ namespace rock_emitters
         }
         _lastRaycastResult =
             static_cast<int>(RockProviderResultV1::Ok);
+
+        const auto hitPoint = toVector(raycast.hitPointGame);
+        const auto normalFlag =
+            static_cast<std::uint32_t>(
+                RockProviderWorldRaycastResultFlagV1::NormalValid);
+        const bool normalValid =
+            (raycast.flags & normalFlag) != 0;
+        if (settings.dotEnabled && raycast.hit != 0) {
+            laser_dot_policy::LaserDotPose dotPose{};
+            const Vec3 hitNormal = normalValid ?
+                toVector(raycast.hitNormalGame) :
+                Vec3{};
+            if (!laser_dot_policy::buildLaserDotPose(
+                    hitPoint,
+                    hitNormal,
+                    ray.direction,
+                    settings.dotRadiusGame,
+                    settings.dotSurfaceOffsetGame,
+                    dotPose) ||
+                !_laserDot.show(dotPose)) {
+                _laserDot.hide();
+            }
+        } else {
+            _laserDot.hide();
+        }
+
+        if (!settings.debugVisualizer) {
+            clearOverlay();
+            return;
+        }
 
         std::array<
             RockProviderDebugOverlayLineV1,
@@ -414,7 +465,6 @@ namespace rock_emitters
             1.0f,
         };
 
-        const auto hitPoint = toVector(raycast.hitPointGame);
         appendLine(
             lines,
             lineCount,
@@ -466,11 +516,7 @@ namespace rock_emitters
                 },
                 hitColor);
 
-            const auto normalFlag =
-                static_cast<std::uint32_t>(
-                    RockProviderWorldRaycastResultFlagV1::
-                        NormalValid);
-            if ((raycast.flags & normalFlag) != 0) {
+            if (normalValid) {
                 appendLine(
                     lines,
                     lineCount,

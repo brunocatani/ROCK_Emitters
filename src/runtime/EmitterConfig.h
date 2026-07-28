@@ -8,18 +8,24 @@
 
 namespace rock_emitters
 {
+    struct EmitterSettings
+    {
+        bool enabled{ true };
+        bool dotEnabled{ true };
+        bool debugVisualizer{ false };
+        float dotRadiusGame{ 0.55f };
+        float dotSurfaceOffsetGame{ 0.05f };
+    };
+
     // The service thread owns all filesystem access. ROCK's frame callback
-    // reads only the published atomic flag.
+    // reads a coherent snapshot from atomically published scalar settings.
     class EmitterConfig final
     {
     public:
         void initialize() noexcept;
         void poll() noexcept;
 
-        [[nodiscard]] bool enabled() const noexcept
-        {
-            return _enabled.load(std::memory_order_acquire);
-        }
+        [[nodiscard]] EmitterSettings snapshot() const noexcept;
 
     private:
         struct FileStamp
@@ -33,15 +39,21 @@ namespace rock_emitters
         [[nodiscard]] static std::filesystem::path resolvePath() noexcept;
         [[nodiscard]] static std::optional<FileStamp> captureStamp(
             const std::filesystem::path& path) noexcept;
-        [[nodiscard]] static std::optional<bool> parseEnabled(
+        [[nodiscard]] static std::optional<EmitterSettings> parseSettings(
             const std::filesystem::path& path,
             std::string& error) noexcept;
         [[nodiscard]] bool ensureDefaultFile() noexcept;
         void reload(bool initialLoad, const FileStamp& stamp) noexcept;
+        void publish(const EmitterSettings& settings) noexcept;
 
         std::filesystem::path _path;
         std::optional<FileStamp> _observedStamp;
+        std::atomic_uint64_t _settingsRevision{ 0 };
         std::atomic_bool _enabled{ true };
+        std::atomic_bool _dotEnabled{ true };
+        std::atomic_bool _debugVisualizer{ false };
+        std::atomic<float> _dotRadiusGame{ 0.55f };
+        std::atomic<float> _dotSurfaceOffsetGame{ 0.05f };
         bool _initialized{ false };
         bool _missingFileLogged{ false };
     };

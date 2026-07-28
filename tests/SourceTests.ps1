@@ -46,6 +46,9 @@ $main = Read-Source $Root 'src/ROCKEmittersMain.cpp'
 $runtime = Read-Source $Root 'src/runtime/LaserRuntime.cpp'
 $runtimeHeader = Read-Source $Root 'src/runtime/LaserRuntime.h'
 $policy = Read-Source $Root 'src/runtime/MuzzleRayPolicy.cpp'
+$dotPolicy = Read-Source $Root 'src/runtime/LaserDotPolicy.cpp'
+$dotScene = Read-Source $Root 'src/runtime/LaserDotScene.cpp'
+$dotSceneHeader = Read-Source $Root 'src/runtime/LaserDotScene.h'
 $config = Read-Source $Root 'src/runtime/EmitterConfig.cpp'
 $configHeader = Read-Source $Root 'src/runtime/EmitterConfig.h'
 $cmake = Read-Source $Root 'CMakeLists.txt'
@@ -73,23 +76,51 @@ Require-Match 'Runtime muzzle query' $runtime `
     'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `
     'Each frame must consume ROCK muzzle origin and direction only when the validity flag is set.'
 Require-Match 'Runtime exact raycast publication' $runtime `
-    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*publishDebugOverlayV1' `
-    'The ROCK raycast and debug publication must start from the exact visible muzzle origin.'
+    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*_laserDot\.show\(dotPose\)[\s\S]*publishDebugOverlayV1' `
+    'The shared production-dot and debug raycast must start from the exact visible muzzle origin.'
 if ([regex]::Matches($runtime, 'queryWorldRaycastV1\s*\(').Count -ne 1) {
     $failures.Add('Runtime: the universal test must contain exactly one world-raycast call site.')
 }
 Require-Match 'Runtime fixed storage' $runtime `
     'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}RockProviderDebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
     'The single ray and impact marker must use bounded fixed storage.'
+Require-Match 'Runtime production dot' $runtime `
+    'settings\.dotEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*_laserDot\.show\(dotPose\)' `
+    'A valid raycast hit must drive the independently enabled production dot.'
+Require-Match 'Runtime debug isolation' $runtime `
+    'if\s*\(!settings\.debugVisualizer\)\s*\{\s*clearOverlay\(\);\s*return;\s*\}[\s\S]*publishDebugOverlayV1' `
+    'The ROCK visualizer must remain available but independent from production rendering.'
+Require-Match 'Runtime scene reset' ($runtime + $runtimeHeader) `
+    '_worldGeneration\s*!=\s*snapshot\.worldGeneration[\s\S]*_laserDot\.reset\(\)[\s\S]*LaserDotScene _laserDot' `
+    'World-generation changes must release the persistent scene object safely.'
 Reject-Match 'Runtime stale emitter route' ($runtime + $runtimeHeader) `
     'copyWeaponEmittersV1|setWeaponPartTargetsV1|getWeaponPartGripStateV1|getRawWandButtonStateV1|HandInputSuppression|TriggerLatch|ModuleState' `
     'The universal test must not retain emitter discovery, part grips, trigger ownership, or module state.'
-Reject-Match 'Runtime exact origin' ($runtime + $policy) `
+Reject-Match 'Runtime exact origin' ($runtime + $policy + $dotPolicy) `
     'RayStartBias|startBias|queryStart' `
     'The test raycast and visible beam must both begin at the exact projectile-node barrel tip.'
 Reject-Match 'Runtime physics ownership' $runtime `
     'snapshot\.(bhkWorld|hknpWorld)|snapshot->(bhkWorld|hknpWorld)|reinterpret_cast<[^>]*(bhkWorld|hknpWorld)' `
     'The addon must never dereference ROCK legacy physics witnesses.'
+
+Require-Match 'Dot procedural geometry' ($dotScene + $dotSceneHeader) `
+    'kDiscSegments\s*=\s*16[\s\S]*BSTriShape[\s\S]*CreateTriShape[\s\S]*createTriShape\([\s\S]*NiAlphaProperty' `
+    'The production marker must be a bounded procedural scene mesh with alpha blending.'
+Require-Match 'Dot verified factories' $dotScene `
+    'kCreateTriShapeSlot\s*=\s*2[\s\S]*kCreateDefaultEffectPropertySlot\s*=\s*42[\s\S]*kCreateTriShapeRva\s*=\s*0x29389E0[\s\S]*kCreateDefaultEffectPropertyRva\s*=\s*0x2939800[\s\S]*REL::ID\(583240\)[\s\S]*REL::ID\(187043\)' `
+    'FO4VR scene factories must fail closed against the verified 1.2.72 vtable and function addresses.'
+Require-Match 'Dot scene shader ownership' $dotScene `
+    'NiPointer<RE::NiShadeProperty>\s+effectProperty[\s\S]*kVertexAlpha[\s\S]*kVertexColors[\s\S]*kNoFade[\s\S]*kTwoSided[\s\S]*kZBufferTest[\s\S]*flags\.reset\([\s\S]*kZBufferWrite[\s\S]*properties\[0\]\s*=\s*std::move\(alphaProperty\)[\s\S]*properties\[1\]\s*=\s*std::move\(effectProperty\)' `
+    'The shape must retain smart-pointer-owned shader state, depth-test against the world, and avoid translucent depth writes.'
+Require-Match 'Dot scene attachment' $dotScene `
+    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*UpdateWorldData\(nullptr\)[\s\S]*UpdateWorldBound\(\)[\s\S]*SetAppCulled\(false\)' `
+    'The dot must render in the live world scene and update only its transform and visibility.'
+Reject-Match 'Dot external asset dependency' ($dotScene + $dotSceneHeader) `
+    'loadNif|\.nif|copyWeaponEmittersV1' `
+    'The production dot must not depend on a fixed NIF emitter or weapon-part discovery.'
+Reject-Match 'Dot compositor bypass' ($dotScene + $dotSceneHeader) `
+    'IDXGI|ID3D11|OpenVR|Submit\(|publishDebugOverlayV1' `
+    'The production dot must use the depth-tested game scene, not a compositor overlay.'
 
 Require-Match 'Config active path' $config `
     'FOLDERID_Documents[\s\S]*My Games[\s\S]*Fallout4VR[\s\S]*ROCK_Emitters_Config[\s\S]*ROCK_Emitters\.ini' `
@@ -97,12 +128,12 @@ Require-Match 'Config active path' $config `
 Require-Match 'Config service loop' $runtime `
     '_config\.initialize\(\)[\s\S]*_config\.poll\(\)[\s\S]*sleep_for\(250ms\)' `
     'The service thread must initialize and poll the INI outside the frame callback.'
-Require-Match 'Config atomic publication' ($configHeader + $runtime) `
-    'std::atomic_bool _enabled[\s\S]*_config\.enabled\(\)' `
-    'The frame callback must consume only the atomically published toggle.'
+Require-Match 'Config atomic publication' ($configHeader + $config + $runtime) `
+    'std::atomic_uint64_t _settingsRevision[\s\S]*EmitterSettings EmitterConfig::snapshot\(\)[\s\S]*before\s*==\s*after[\s\S]*_config\.snapshot\(\)' `
+    'The frame callback must consume one coherent atomically published settings snapshot.'
 Require-Match 'Config key' $config `
-    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*parseBool' `
-    'The global universal-ray switch must be [Main] bEnabled.'
+    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*bDotEnabled\s*=\s*true[\s\S]*bDebugVisualizer\s*=\s*false[\s\S]*fDotRadius\s*=\s*0\.55[\s\S]*fDotSurfaceOffset\s*=\s*0\.05[\s\S]*parseBool[\s\S]*parseFloat' `
+    'The global, production-dot, debug, radius, and surface-offset settings must have safe defaults.'
 Require-Match 'Config deploy' $cmake `
     'copy_directory[\s\S]*data/mod' `
     'The custom-fast deployment must include the packaged INI reference.'

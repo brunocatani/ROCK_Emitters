@@ -2,6 +2,7 @@
 
 #include "ROCKProviderApi.h"
 #include "runtime/EmitterConfig.h"
+#include "runtime/LaserDotScene.h"
 
 #include <atomic>
 #include <cstdint>
@@ -34,12 +35,14 @@ namespace rock_emitters
         void clearOverlay() noexcept;
 
         EmitterConfig _config{};
+        LaserDotScene _laserDot{};
         std::atomic_bool _discoveryStarted{ false };
         std::atomic_bool _sessionResetRequested{ false };
         std::atomic_uint64_t _ownerToken{ 0 };
         std::atomic_uint64_t _callbackToken{ 0 };
         std::jthread _discoveryThread{};
 
+        std::uint64_t _worldGeneration{ 0 };
         std::uint64_t _weaponGenerationKey{ 0 };
         bool _overlayPublished{ false };
         int _lastRaycastResult{ -1 };

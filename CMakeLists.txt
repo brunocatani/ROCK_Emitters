@@ -85,6 +85,8 @@ configure_file(
   @ONLY)
 
 add_library(ROCKEmittersCore STATIC
+  "${SOURCE_DIR}/runtime/LaserDotPolicy.cpp"
+  "${SOURCE_DIR}/runtime/LaserDotPolicy.h"
   "${SOURCE_DIR}/runtime/MuzzleRayPolicy.cpp"
   "${SOURCE_DIR}/runtime/MuzzleRayPolicy.h"
 )
@@ -105,6 +107,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/exports.def"
   "${SOURCE_DIR}/runtime/EmitterConfig.cpp"
   "${SOURCE_DIR}/runtime/EmitterConfig.h"
+  "${SOURCE_DIR}/runtime/LaserDotScene.cpp"
+  "${SOURCE_DIR}/runtime/LaserDotScene.h"
   "${SOURCE_DIR}/runtime/LaserRuntime.cpp"
   "${SOURCE_DIR}/runtime/LaserRuntime.h"
   "${SOURCE_DIR}/support/Logger.h"
