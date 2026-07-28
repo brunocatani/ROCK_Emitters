@@ -120,14 +120,17 @@ Reject-Match 'Runtime physics ownership' $runtime `
     'The addon must never dereference ROCK legacy physics witnesses.'
 
 Require-Match 'Dot procedural geometry' ($dotScene + $dotSceneHeader) `
-    'kDiscSegments\s*=\s*16[\s\S]*BSTriShape[\s\S]*CreateTriShape[\s\S]*createTriShape\([\s\S]*NiAlphaProperty' `
-    'The production marker must be a bounded procedural scene mesh with alpha blending.'
+    'kDiscSegments\s*=\s*16[\s\S]*kDiscLayerCount\s*=\s*3[\s\S]*BSTriShape[\s\S]*CreateTriShape[\s\S]*createTriShape\([\s\S]*NiAlphaProperty' `
+    'The production marker must be a bounded three-layer procedural scene mesh.'
 Require-Match 'Dot verified factories' $dotScene `
     'kCreateTriShapeSlot\s*=\s*2[\s\S]*kCreateDefaultEffectPropertySlot\s*=\s*42[\s\S]*kCreateTriShapeRva\s*=\s*0x29389E0[\s\S]*kCreateDefaultEffectPropertyRva\s*=\s*0x2939800[\s\S]*REL::ID\(583240\)[\s\S]*REL::ID\(187043\)' `
     'FO4VR scene factories must fail closed against the verified 1.2.72 vtable and function addresses.'
 Require-Match 'Dot scene shader ownership' $dotScene `
-    'NiPointer<RE::NiShadeProperty>\s+effectProperty[\s\S]*kVertexAlpha[\s\S]*kVertexColors[\s\S]*kNoFade[\s\S]*kTwoSided[\s\S]*kZBufferTest[\s\S]*flags\.reset\([\s\S]*kZBufferWrite[\s\S]*properties\[0\]\s*=\s*std::move\(alphaProperty\)[\s\S]*properties\[1\]\s*=\s*std::move\(effectProperty\)' `
+    'NiPointer<RE::NiShadeProperty>\s+effectProperty[\s\S]*kVertexAlpha[\s\S]*kVertexColors[\s\S]*kOwnEmit[\s\S]*kNoFade[\s\S]*kTwoSided[\s\S]*kZBufferTest[\s\S]*flags\.reset\([\s\S]*kZBufferWrite[\s\S]*properties\[0\]\s*=\s*std::move\(alphaProperty\)[\s\S]*properties\[1\]\s*=\s*std::move\(effectProperty\)' `
     'The shape must retain smart-pointer-owned shader state, depth-test against the world, and avoid translucent depth writes.'
+Require-Match 'Dot additive intensity' $dotScene `
+    'kDiscLayers[\s\S]*1\.0f[\s\S]*0\.42f[\s\S]*0\.14f[\s\S]*SetSrcBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kSrcAlpha\)[\s\S]*SetDestBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kOne\)' `
+    'The visible marker must accumulate a broad halo, concentrated core, and white-hot center with additive blending.'
 Require-Match 'Dot scene attachment' $dotScene `
     'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
     'The dot must render in the live world scene and update only its transform and visibility.'

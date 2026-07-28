@@ -18,12 +18,11 @@ namespace rock_emitters
         constexpr std::uintptr_t
             kCreateDefaultEffectPropertyRva = 0x2939800;
         constexpr std::size_t kDiscSegments = 16;
-        constexpr std::size_t kDiscRings = 3;
+        constexpr std::size_t kDiscLayerCount = 3;
         constexpr std::size_t kDiscVertexCount =
-            1 + kDiscSegments * kDiscRings;
+            (1 + kDiscSegments) * kDiscLayerCount;
         constexpr std::size_t kDiscTriangleCount =
-            kDiscSegments +
-            (kDiscRings - 1) * kDiscSegments * 2;
+            kDiscSegments * kDiscLayerCount;
         constexpr std::size_t kDiscIndexCount =
             kDiscTriangleCount * 3;
 
@@ -37,6 +36,37 @@ namespace rock_emitters
             std::uint16_t*);
         using CreateDefaultEffectProperty =
             RE::NiShadeProperty* (*)(void*, bool, bool);
+
+        struct DiscLayer
+        {
+            float radius;
+            RE::NiColorA centerColor;
+            RE::NiColorA edgeColor;
+        };
+
+        /*
+         * These overlapping fans intentionally accumulate under additive
+         * blending. The full-radius fan supplies the red halo, while the
+         * smaller fans saturate a compact core without increasing the
+         * configured footprint or adding another scene object.
+         */
+        constexpr std::array<DiscLayer, kDiscLayerCount> kDiscLayers{
+            DiscLayer{
+                1.0f,
+                { 1.0f, 0.015f, 0.0f, 0.65f },
+                { 1.0f, 0.0f, 0.0f, 0.0f },
+            },
+            DiscLayer{
+                0.42f,
+                { 1.0f, 0.16f, 0.02f, 1.0f },
+                { 1.0f, 0.005f, 0.0f, 0.0f },
+            },
+            DiscLayer{
+                0.14f,
+                { 1.0f, 0.92f, 0.72f, 1.0f },
+                { 1.0f, 0.06f, 0.01f, 0.0f },
+            },
+        };
 
         struct DiscMesh
         {
@@ -125,21 +155,17 @@ namespace rock_emitters
         [[nodiscard]] DiscMesh buildDiscMesh() noexcept
         {
             DiscMesh mesh{};
-            constexpr std::array<float, kDiscRings> radii{
-                0.18f,
-                0.62f,
-                1.0f,
-            };
-            constexpr std::array<RE::NiColorA, kDiscRings> colors{
-                RE::NiColorA{ 1.0f, 0.45f, 0.08f, 1.0f },
-                RE::NiColorA{ 1.0f, 0.015f, 0.0f, 0.82f },
-                RE::NiColorA{ 1.0f, 0.0f, 0.0f, 0.0f },
-            };
+            std::size_t output = 0;
+            for (std::size_t layerIndex = 0;
+                 layerIndex < kDiscLayers.size();
+                 ++layerIndex) {
+                const auto& layer = kDiscLayers[layerIndex];
+                const std::size_t center =
+                    layerIndex * (1 + kDiscSegments);
+                mesh.positions[center] = { 0.0f, 0.0f, 0.0f };
+                mesh.textureCoordinates[center] = { 0.5f, 0.5f };
+                mesh.colors[center] = layer.centerColor;
 
-            mesh.positions[0] = { 0.0f, 0.0f, 0.0f };
-            mesh.textureCoordinates[0] = { 0.5f, 0.5f };
-            mesh.colors[0] = { 1.0f, 0.92f, 0.72f, 1.0f };
-            for (std::size_t ring = 0; ring < kDiscRings; ++ring) {
                 for (std::size_t segment = 0;
                      segment < kDiscSegments;
                      ++segment) {
@@ -147,54 +173,27 @@ namespace rock_emitters
                         2.0f * std::numbers::pi_v<float> *
                         static_cast<float>(segment) /
                         static_cast<float>(kDiscSegments);
-                    const float x = std::cos(angle) * radii[ring];
-                    const float y = std::sin(angle) * radii[ring];
+                    const float x =
+                        std::cos(angle) * layer.radius;
+                    const float y =
+                        std::sin(angle) * layer.radius;
                     const std::size_t vertex =
-                        1 + ring * kDiscSegments + segment;
+                        center + 1 + segment;
                     mesh.positions[vertex] = { x, y, 0.0f };
                     mesh.textureCoordinates[vertex] = {
                         x * 0.5f + 0.5f,
                         y * 0.5f + 0.5f,
                     };
-                    mesh.colors[vertex] = colors[ring];
-                }
-            }
+                    mesh.colors[vertex] = layer.edgeColor;
 
-            std::size_t output = 0;
-            const auto ringVertex =
-                [](const std::size_t ring,
-                   const std::size_t segment) noexcept {
-                    return static_cast<std::uint16_t>(
-                        1 + ring * kDiscSegments +
-                        (segment % kDiscSegments));
-                };
-            for (std::size_t segment = 0;
-                 segment < kDiscSegments;
-                 ++segment) {
-                mesh.indices[output++] = 0;
-                mesh.indices[output++] = ringVertex(0, segment);
-                mesh.indices[output++] =
-                    ringVertex(0, segment + 1);
-            }
-            for (std::size_t ring = 0;
-                 ring + 1 < kDiscRings;
-                 ++ring) {
-                for (std::size_t segment = 0;
-                     segment < kDiscSegments;
-                     ++segment) {
-                    const auto inner = ringVertex(ring, segment);
-                    const auto innerNext =
-                        ringVertex(ring, segment + 1);
-                    const auto outer =
-                        ringVertex(ring + 1, segment);
-                    const auto outerNext =
-                        ringVertex(ring + 1, segment + 1);
-                    mesh.indices[output++] = inner;
-                    mesh.indices[output++] = outer;
-                    mesh.indices[output++] = outerNext;
-                    mesh.indices[output++] = inner;
-                    mesh.indices[output++] = outerNext;
-                    mesh.indices[output++] = innerNext;
+                    mesh.indices[output++] =
+                        static_cast<std::uint16_t>(center);
+                    mesh.indices[output++] =
+                        static_cast<std::uint16_t>(vertex);
+                    mesh.indices[output++] =
+                        static_cast<std::uint16_t>(
+                            center + 1 +
+                            ((segment + 1) % kDiscSegments));
                 }
             }
             return mesh;
@@ -352,6 +351,8 @@ namespace rock_emitters
             RE::BSShaderProperty::EShaderPropertyFlag::
                 kVertexColors,
             RE::BSShaderProperty::EShaderPropertyFlag::
+                kOwnEmit,
+            RE::BSShaderProperty::EShaderPropertyFlag::
                 kNoFade,
             RE::BSShaderProperty::EShaderPropertyFlag::
                 kTwoSided,
@@ -375,7 +376,7 @@ namespace rock_emitters
         alphaProperty->SetSrcBlendMode(
             RE::NiAlphaProperty::AlphaFunction::kSrcAlpha);
         alphaProperty->SetDestBlendMode(
-            RE::NiAlphaProperty::AlphaFunction::kInvSrcAlpha);
+            RE::NiAlphaProperty::AlphaFunction::kOne);
         alphaProperty->SetAlphaTesting(false);
 
         auto& runtimeData = shape->GetRuntimeData();
@@ -388,8 +389,9 @@ namespace rock_emitters
         _shape = std::move(shape);
         _factoryFailureLogged = false;
         logger::info(
-            "Created persistent procedural laser-dot scene geometry "
-            "({} vertices, {} triangles).",
+            "Created persistent additive laser-dot core and halo "
+            "({} layers, {} vertices, {} triangles).",
+            kDiscLayerCount,
             kDiscVertexCount,
             kDiscTriangleCount);
         return true;
