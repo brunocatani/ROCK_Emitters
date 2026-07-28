@@ -1,0 +1,22 @@
+{
+  "name": "rock-emitters",
+  "version-string": "0.1.0",
+  "description": "Dynamic ROCK emitter visualization prototype for Fallout 4 VR",
+  "dependencies": [
+    "rapidcsv",
+    "rsm-mmio",
+    "spdlog",
+    "xbyak"
+  ],
+  "builtin-baseline": "b4a3d89125e45bc8f80fb94bef9761d4f4e14fb9",
+  "overrides": [
+    {
+      "name": "fmt",
+      "version": "10.2.1"
+    },
+    {
+      "name": "spdlog",
+      "version": "1.13.0"
+    }
+  ]
+}

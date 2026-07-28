@@ -1,0 +1,5 @@
+.vscode/
+.vs/
+build*/
+CMakeUserPresets.json
+*.user
