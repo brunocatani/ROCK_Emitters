@@ -133,7 +133,7 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(
 
         rock_emitters::LaserRuntime::get().start();
         rock_emitters::logger::info(
-            "ROCK Emitters loaded; waiting for ROCK V1 world-raycast "
+            "ROCK Emitters loaded; waiting for ROCK V1 muzzle, world-raycast, "
             "and debug-overlay services.");
         return true;
     } catch (const std::exception& error) {

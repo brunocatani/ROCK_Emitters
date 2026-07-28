@@ -85,8 +85,8 @@ configure_file(
   @ONLY)
 
 add_library(ROCKEmittersCore STATIC
-  "${SOURCE_DIR}/runtime/LaserPolicy.cpp"
-  "${SOURCE_DIR}/runtime/LaserPolicy.h"
+  "${SOURCE_DIR}/runtime/MuzzleRayPolicy.cpp"
+  "${SOURCE_DIR}/runtime/MuzzleRayPolicy.h"
 )
 target_compile_features(ROCKEmittersCore PUBLIC cxx_std_23)
 target_include_directories(ROCKEmittersCore PUBLIC "${SOURCE_DIR}")
@@ -103,6 +103,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/PCH.h"
   "${SOURCE_DIR}/ROCKEmittersMain.cpp"
   "${SOURCE_DIR}/exports.def"
+  "${SOURCE_DIR}/runtime/EmitterConfig.cpp"
+  "${SOURCE_DIR}/runtime/EmitterConfig.h"
   "${SOURCE_DIR}/runtime/LaserRuntime.cpp"
   "${SOURCE_DIR}/runtime/LaserRuntime.h"
   "${SOURCE_DIR}/support/Logger.h"
@@ -129,6 +131,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
   ROCKEmittersCore
   CommonLibF4::CommonLibF4
   spdlog::spdlog
+  shell32.lib
 )
 
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}/PCH.h")
@@ -177,6 +180,9 @@ if(POST_BUILD_COPY_PLUGIN)
       COMMAND ${CMAKE_COMMAND} -E copy
         "$<TARGET_PDB_FILE:${PROJECT_NAME}>"
         "${copy_path}/F4SE/Plugins/"
+      COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${ROOT_DIR}/data/mod"
+        "${copy_path}"
       COMMENT "Deploying ${PROJECT_NAME} to '${copy_path}'"
     )
   endforeach()
@@ -189,11 +195,15 @@ option(
 if(BUILD_ROCK_EMITTERS_TESTS)
   enable_testing()
 
-  add_executable(ROCKEmittersPolicyTests
-    "${ROOT_DIR}/tests/LaserPolicyTests.cpp")
-  target_compile_features(ROCKEmittersPolicyTests PRIVATE cxx_std_23)
-  target_link_libraries(ROCKEmittersPolicyTests PRIVATE ROCKEmittersCore)
-  target_compile_options(ROCKEmittersPolicyTests PRIVATE
+  add_executable(ROCKEmittersMuzzleRayPolicyTests
+    "${ROOT_DIR}/tests/MuzzleRayPolicyTests.cpp")
+  target_compile_features(
+    ROCKEmittersMuzzleRayPolicyTests
+    PRIVATE cxx_std_23)
+  target_link_libraries(
+    ROCKEmittersMuzzleRayPolicyTests
+    PRIVATE ROCKEmittersCore)
+  target_compile_options(ROCKEmittersMuzzleRayPolicyTests PRIVATE
     /sdl
     /utf-8
     /permissive-
@@ -202,8 +212,8 @@ if(BUILD_ROCK_EMITTERS_TESTS)
     /W4
   )
   add_test(
-    NAME ROCKEmittersPolicyTests
-    COMMAND "$<TARGET_FILE:ROCKEmittersPolicyTests>")
+    NAME ROCKEmittersMuzzleRayPolicyTests
+    COMMAND "$<TARGET_FILE:ROCKEmittersMuzzleRayPolicyTests>")
 
   find_program(PWSH_EXECUTABLE NAMES pwsh REQUIRED)
   add_test(

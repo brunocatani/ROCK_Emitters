@@ -44,11 +44,14 @@ function Reject-Match(
 
 $main = Read-Source $Root 'src/ROCKEmittersMain.cpp'
 $runtime = Read-Source $Root 'src/runtime/LaserRuntime.cpp'
-$policy = Read-Source $Root 'src/runtime/LaserPolicy.cpp'
+$runtimeHeader = Read-Source $Root 'src/runtime/LaserRuntime.h'
+$policy = Read-Source $Root 'src/runtime/MuzzleRayPolicy.cpp'
+$config = Read-Source $Root 'src/runtime/EmitterConfig.cpp'
+$configHeader = Read-Source $Root 'src/runtime/EmitterConfig.h'
 $cmake = Read-Source $Root 'CMakeLists.txt'
 $loaderGate = Read-Source $Root 'cmake/VerifyFo4VrLoader.cmake'
 $providerHeader = Read-Source $RockRoot 'src/api/ROCKProviderApi.h'
-$providerSource = Read-Source $RockRoot 'src/api/ROCKProviderApi.cpp'
+$providerGlue = Read-Source $RockRoot 'src/physics-interaction/core/PhysicsInteractionProvider.inl'
 
 Require-Match 'Plugin loader' $main `
     'IsEditor\(\)[\s\S]*REL::Module::IsVR\(\)[\s\S]*requiredRuntime\s*=\s*F4SE::RUNTIME_1_10_138[\s\S]*RuntimeVersion\(\)\s*<\s*requiredRuntime[\s\S]*REL::Module::get\(\)\.version\(\)[\s\S]*executableVersion\s*!=\s*F4SE::RUNTIME_VR_1_2_72' `
@@ -63,40 +66,53 @@ Require-Match 'Configure gate implementation' $loaderGate `
     'RuntimeVersion\\\\\(\\\\\)[\s\S]*F4SE::RUNTIME_VR' `
     'The configure gate must reject cross-domain runtime comparisons.'
 
-Require-Match 'Runtime' $runtime `
-    'ROCK_PROVIDER_API_V1_WORLD_RAYCASTS_TABLE_BYTES[\s\S]*supportsWorldRaycastsV1\(\)[\s\S]*WorldRaycasts' `
-    'The consumer must negotiate the appended V1 raycast slot and capability.'
-Require-Match 'Runtime' $runtime `
-    'copyWeaponEmittersV1[\s\S]*getEquippedWeaponGripStateV1[\s\S]*queryWorldRaycastV1[\s\S]*publishDebugOverlayV1' `
-    'Laser drawing must flow from ROCK emitter values through ROCK raycasts into ROCK debug lines.'
-Require-Match 'Runtime' $runtime `
-    'kRayStartBiasGame[\s\S]*request\.startGame[\s\S]*request\.directionGame' `
-    'The ray must use a small forward self-hit bias without moving the visible beam origin.'
-Require-Match 'Runtime' $runtime `
-    'LaserSight[\s\S]*LaserFlashlightCombo[\s\S]*NonExclusive[\s\S]*AttachOnly' `
-    'Both laser module classes must receive non-exclusive attach-only grip targets.'
-Require-Match 'Runtime' $runtime `
-    'SuppressHeldWeaponTriggerEquip[\s\S]*SuppressOpenVrGameInput[\s\S]*getRawWandButtonStateV1' `
-    'A gripped laser must claim the same hand trigger before interpreting its raw level state.'
-Require-Match 'Policy' $policy `
-    'if\s*\(!eligible\s*\|\|\s*!available\)[\s\S]*if\s*\(!held\)[\s\S]*_armed\s*=\s*true[\s\S]*risingEdge' `
-    'Trigger toggles must be release-to-arm and rising-edge based.'
-Reject-Match 'Runtime' $runtime `
+Require-Match 'Runtime capability negotiation' $runtime `
+    'ROCK_PROVIDER_API_V1_WORLD_RAYCASTS_TABLE_BYTES[\s\S]*supportsEquippedWeaponGripStateV1\([\s\S]*supportsDebugOverlayPublicationV1\([\s\S]*supportsWorldRaycastsV1\(\)' `
+    'The consumer must negotiate only the ROCK services needed for the universal muzzle ray.'
+Require-Match 'Runtime muzzle query' $runtime `
+    'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `
+    'Each frame must consume ROCK muzzle origin and direction only when the validity flag is set.'
+Require-Match 'Runtime exact raycast publication' $runtime `
+    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*publishDebugOverlayV1' `
+    'The ROCK raycast and debug publication must start from the exact visible muzzle origin.'
+if ([regex]::Matches($runtime, 'queryWorldRaycastV1\s*\(').Count -ne 1) {
+    $failures.Add('Runtime: the universal test must contain exactly one world-raycast call site.')
+}
+Require-Match 'Runtime fixed storage' $runtime `
+    'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}RockProviderDebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
+    'The single ray and impact marker must use bounded fixed storage.'
+Reject-Match 'Runtime stale emitter route' ($runtime + $runtimeHeader) `
+    'copyWeaponEmittersV1|setWeaponPartTargetsV1|getWeaponPartGripStateV1|getRawWandButtonStateV1|HandInputSuppression|TriggerLatch|ModuleState' `
+    'The universal test must not retain emitter discovery, part grips, trigger ownership, or module state.'
+Reject-Match 'Runtime exact origin' ($runtime + $policy) `
+    'RayStartBias|startBias|queryStart' `
+    'The test raycast and visible beam must both begin at the exact projectile-node barrel tip.'
+Reject-Match 'Runtime physics ownership' $runtime `
     'snapshot\.(bhkWorld|hknpWorld)|snapshot->(bhkWorld|hknpWorld)|reinterpret_cast<[^>]*(bhkWorld|hknpWorld)' `
     'The addon must never dereference ROCK legacy physics witnesses.'
-Require-Match 'Runtime' $runtime `
-    'std::array<[\s\S]{0,160}RockProviderWeaponEmitterV1[\s\S]{0,160}ROCK_PROVIDER_MAX_WEAPON_EMITTERS_V1' `
-    'Emitter snapshots must use bounded fixed storage.'
 
-Require-Match 'Provider header' $providerHeader `
-    'RockProviderConsumerCapabilityV1[\s\S]*WorldRaycasts\s*=\s*1u\s*<<\s*25' `
-    'ROCK V1 must expose the owner capability consumed by this addon.'
-Require-Match 'Provider header' $providerHeader `
-    'RockProviderFeatureBit2V1[\s\S]*WorldRaycasts\s*=\s*1u\s*<<\s*31' `
-    'ROCK V1 must expose a feature bit for the appended raycast slot.'
-Require-Match 'Provider source' $providerSource `
-    'apiQueryWorldRaycastV1[\s\S]{0,2200}onAnimationOwnerThread\(\)[\s\S]{0,2500}worldRaycastCount[\s\S]{0,600}CapacityFull' `
-    'ROCK must enforce owner thread and per-frame quota before the native query.'
+Require-Match 'Config active path' $config `
+    'FOLDERID_Documents[\s\S]*My Games[\s\S]*Fallout4VR[\s\S]*ROCK_Emitters_Config[\s\S]*ROCK_Emitters\.ini' `
+    'The plugin must resolve the documented active Fallout 4 VR config path.'
+Require-Match 'Config service loop' $runtime `
+    '_config\.initialize\(\)[\s\S]*_config\.poll\(\)[\s\S]*sleep_for\(250ms\)' `
+    'The service thread must initialize and poll the INI outside the frame callback.'
+Require-Match 'Config atomic publication' ($configHeader + $runtime) `
+    'std::atomic_bool _enabled[\s\S]*_config\.enabled\(\)' `
+    'The frame callback must consume only the atomically published toggle.'
+Require-Match 'Config key' $config `
+    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*parseBool' `
+    'The global universal-ray switch must be [Main] bEnabled.'
+Require-Match 'Config deploy' $cmake `
+    'copy_directory[\s\S]*data/mod' `
+    'The custom-fast deployment must include the packaged INI reference.'
+
+Require-Match 'Provider muzzle fields' $providerHeader `
+    'MuzzleWorldValid\s*=\s*1u\s*<<\s*7[\s\S]*muzzleOriginGame[\s\S]*muzzleDirectionGame[\s\S]*reserved\[2\]' `
+    'ROCK V1 must expose muzzle values from reserved grip-state storage without a version bump.'
+Require-Match 'Provider muzzle authority' $providerGlue `
+    'getEquippedMuzzleFlashNodes\(\)[\s\S]*projectileNode->world[\s\S]*rotate\.entry\[1\]\[0\][\s\S]*rotate\.entry\[1\]\[1\][\s\S]*rotate\.entry\[1\]\[2\][\s\S]*muzzleDirection\s*/=\s*directionLength[\s\S]*MuzzleWorldValid' `
+    'ROCK must source the exact barrel tip and normalized +Y bullet axis from the current projectile node.'
 
 if ($failures.Count -gt 0) {
     Write-Host 'ROCKEmittersSourceTests failed:' -ForegroundColor Red
