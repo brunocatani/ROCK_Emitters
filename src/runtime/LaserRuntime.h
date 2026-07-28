@@ -44,6 +44,7 @@ namespace rock_emitters
 
         std::uint64_t _worldGeneration{ 0 };
         std::uint64_t _weaponGenerationKey{ 0 };
+        std::uint32_t _weaponDiagnosticMask{ 0 };
         bool _overlayPublished{ false };
         int _lastRaycastResult{ -1 };
         int _lastOverlayResult{ -1 };

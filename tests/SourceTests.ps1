@@ -93,6 +93,22 @@ Require-Match 'Runtime debug isolation' $runtime `
 Require-Match 'Runtime scene reset' ($runtime + $runtimeHeader) `
     '_worldGeneration\s*!=\s*snapshot\.worldGeneration[\s\S]*_laserDot\.reset\(\)[\s\S]*LaserDotScene _laserDot' `
     'World-generation changes must release the persistent scene object safely.'
+Require-Match 'Runtime bounded stage diagnostics' ($runtime + $runtimeHeader) `
+    '_weaponDiagnosticMask\s*=\s*0[\s\S]*logDiagnosticOnce[\s\S]*_weaponDiagnosticMask\s*&\s*stage[\s\S]*_weaponDiagnosticMask\s*\|=\s*stage' `
+    'Each weapon generation must log the deepest failed or visible laser stage once without per-frame spam.'
+foreach ($diagnosticStage in @(
+        'stage=grip-query-failed',
+        'stage=muzzle-unavailable',
+        'stage=ray-invalid',
+        'stage=raycast-miss',
+        'stage=dot-pose-invalid',
+        'stage=dot-scene-rejected',
+        'stage=dot-visible'
+    )) {
+    Require-Match "Runtime diagnostic $diagnosticStage" $runtime `
+        ([regex]::Escape($diagnosticStage)) `
+        "The laser trace must distinguish $diagnosticStage."
+}
 Reject-Match 'Runtime stale emitter route' ($runtime + $runtimeHeader) `
     'copyWeaponEmittersV1|setWeaponPartTargetsV1|getWeaponPartGripStateV1|getRawWandButtonStateV1|HandInputSuppression|TriggerLatch|ModuleState' `
     'The universal test must not retain emitter discovery, part grips, trigger ownership, or module state.'
