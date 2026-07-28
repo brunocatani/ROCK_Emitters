@@ -75,6 +75,42 @@ namespace rock_emitters
             return true;
         }
 
+        void setMaterialNeedsUpdate(
+            RE::NiAVObject* object,
+            const bool needsUpdate) noexcept
+        {
+            using SetMaterialNeedsUpdate =
+                void (RE::NiAVObject::*)(bool);
+            REL::RelocateVirtual<SetMaterialNeedsUpdate>(
+                0x2B,
+                0x2E,
+                object,
+                needsUpdate);
+        }
+
+        void setAppCulled(
+            RE::NiAVObject* object,
+            const bool appCulled) noexcept
+        {
+            using SetAppCulled =
+                void (RE::NiAVObject::*)(bool);
+            REL::RelocateVirtual<SetAppCulled>(
+                0x2D,
+                0x30,
+                object,
+                appCulled);
+        }
+
+        void updateWorldBound(RE::NiAVObject* object) noexcept
+        {
+            using UpdateWorldBound =
+                void (RE::NiAVObject::*)();
+            REL::RelocateVirtual<UpdateWorldBound>(
+                0x33,
+                0x36,
+                object);
+        }
+
         [[nodiscard]] RE::NiNode* currentPlayerWorldRoot() noexcept
         {
             auto* player = RE::PlayerCharacter::GetSingleton();
@@ -347,8 +383,8 @@ namespace rock_emitters
         runtimeData.properties[1] = std::move(effectProperty);
         shape->name = RE::BSFixedString("ROCK_LaserDot");
         shape->fadeAmount = 1.0f;
-        shape->SetMaterialNeedsUpdate(true);
-        shape->SetAppCulled(true);
+        setMaterialNeedsUpdate(shape.get(), true);
+        setAppCulled(shape.get(), true);
         _shape = std::move(shape);
         _factoryFailureLogged = false;
         logger::info(
@@ -437,17 +473,17 @@ namespace rock_emitters
          */
         RE::NiUpdateData updateData{};
         _shape->UpdateWorldData(std::addressof(updateData));
-        _shape->UpdateWorldBound();
+        updateWorldBound(_shape.get());
         _shape->previousWorld = _shape->world;
         _shape->fadeAmount = 1.0f;
-        _shape->SetAppCulled(false);
+        setAppCulled(_shape.get(), false);
         return true;
     }
 
     void LaserDotScene::hide() noexcept
     {
         if (_shape) {
-            _shape->SetAppCulled(true);
+            setAppCulled(_shape.get(), true);
         }
     }
 

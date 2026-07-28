@@ -129,8 +129,14 @@ Require-Match 'Dot scene shader ownership' $dotScene `
     'NiPointer<RE::NiShadeProperty>\s+effectProperty[\s\S]*kVertexAlpha[\s\S]*kVertexColors[\s\S]*kNoFade[\s\S]*kTwoSided[\s\S]*kZBufferTest[\s\S]*flags\.reset\([\s\S]*kZBufferWrite[\s\S]*properties\[0\]\s*=\s*std::move\(alphaProperty\)[\s\S]*properties\[1\]\s*=\s*std::move\(effectProperty\)' `
     'The shape must retain smart-pointer-owned shader state, depth-test against the world, and avoid translucent depth writes.'
 Require-Match 'Dot scene attachment' $dotScene `
-    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*UpdateWorldBound\(\)[\s\S]*SetAppCulled\(false\)' `
+    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
     'The dot must render in the live world scene and update only its transform and visibility.'
+Require-Match 'Dot FO4VR virtual dispatch' $dotScene `
+    'RelocateVirtual<SetMaterialNeedsUpdate>\(\s*0x2B,\s*0x2E[\s\S]*RelocateVirtual<SetAppCulled>\(\s*0x2D,\s*0x30[\s\S]*RelocateVirtual<UpdateWorldBound>\(\s*0x33,\s*0x36' `
+    'FO4VR scene calls must account for the three NiAVObject vtable entries added before controller updates.'
+Reject-Match 'Dot unsafe direct virtual dispatch' $dotScene `
+    '->(?:SetMaterialNeedsUpdate|SetAppCulled|UpdateWorldBound)\s*\(' `
+    'Direct calls use CommonLibF4VR flat slots and can dispatch into ABI-incompatible FO4VR scene functions.'
 Reject-Match 'Dot null update data' $dotScene `
     'UpdateWorldData\(nullptr\)' `
     'FO4VR dereferences NiUpdateData during geometry updates; the production dot must never pass null.'
