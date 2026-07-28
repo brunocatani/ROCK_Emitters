@@ -129,8 +129,11 @@ Require-Match 'Dot scene shader ownership' $dotScene `
     'NiPointer<RE::NiShadeProperty>\s+effectProperty[\s\S]*kVertexAlpha[\s\S]*kVertexColors[\s\S]*kNoFade[\s\S]*kTwoSided[\s\S]*kZBufferTest[\s\S]*flags\.reset\([\s\S]*kZBufferWrite[\s\S]*properties\[0\]\s*=\s*std::move\(alphaProperty\)[\s\S]*properties\[1\]\s*=\s*std::move\(effectProperty\)' `
     'The shape must retain smart-pointer-owned shader state, depth-test against the world, and avoid translucent depth writes.'
 Require-Match 'Dot scene attachment' $dotScene `
-    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*UpdateWorldData\(nullptr\)[\s\S]*UpdateWorldBound\(\)[\s\S]*SetAppCulled\(false\)' `
+    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*UpdateWorldBound\(\)[\s\S]*SetAppCulled\(false\)' `
     'The dot must render in the live world scene and update only its transform and visibility.'
+Reject-Match 'Dot null update data' $dotScene `
+    'UpdateWorldData\(nullptr\)' `
+    'FO4VR dereferences NiUpdateData during geometry updates; the production dot must never pass null.'
 Reject-Match 'Dot external asset dependency' ($dotScene + $dotSceneHeader) `
     'loadNif|\.nif|copyWeaponEmittersV1' `
     'The production dot must not depend on a fixed NIF emitter or weapon-part discovery.'

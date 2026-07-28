@@ -429,7 +429,14 @@ namespace rock_emitters
             return false;
         }
         _shape->local = local;
-        _shape->UpdateWorldData(nullptr);
+        /*
+         * FO4VR's NiAVObject update path reads NiUpdateData::flags
+         * unconditionally. A null update pointer faults before the shape can
+         * enter the world scene and causes ROCK to unregister this consumer's
+         * protected frame callback.
+         */
+        RE::NiUpdateData updateData{};
+        _shape->UpdateWorldData(std::addressof(updateData));
         _shape->UpdateWorldBound();
         _shape->previousWorld = _shape->world;
         _shape->fadeAmount = 1.0f;
