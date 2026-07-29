@@ -99,6 +99,7 @@ int main()
             { 10.0f, 20.0f, 30.0f },
             { 0.0f, 0.0f, 2.0f },
             { 0.0f, 0.0f, -4.0f },
+            150.0f,
             0.55f,
             0.05f,
             dotPose),
@@ -108,8 +109,9 @@ int main()
         near(dotPose.centerGame.x, 10.0f) &&
             near(dotPose.centerGame.y, 20.0f) &&
             near(dotPose.centerGame.z, 30.05f) &&
-            near(dotPose.radiusGame, 0.55f),
-        "The dot center must receive only the configured normal offset.",
+            near(dotPose.radiusGame, 0.55f) &&
+            near(dotPose.emissionScale, 1.0f),
+        "The dot must retain its configured footprint and near intensity.",
         ok);
     const auto dotProduct =
         [](const Vec3& left, const Vec3& right) noexcept {
@@ -132,6 +134,7 @@ int main()
             { 0.0f, 0.0f, 0.0f },
             { 0.0f, 0.0f, -1.0f },
             { 0.0f, 0.0f, -1.0f },
+            150.0f,
             1.0f,
             0.1f,
             dotPose) &&
@@ -144,6 +147,7 @@ int main()
             { 0.0f, 0.0f, 0.0f },
             { 0.0f, 0.0f, 0.0f },
             { 0.0f, 0.0f, -1.0f },
+            150.0f,
             1.0f,
             0.1f,
             dotPose) &&
@@ -159,6 +163,7 @@ int main()
             },
             { 0.0f, 0.0f, 1.0f },
             { 0.0f, 0.0f, -1.0f },
+            150.0f,
             1.0f,
             0.1f,
             dotPose),
@@ -169,6 +174,7 @@ int main()
             { 0.0f, 0.0f, 0.0f },
             { 0.0f, 0.0f, 1.0f },
             { 0.0f, 0.0f, -1.0f },
+            150.0f,
             0.0f,
             0.1f,
             dotPose) &&
@@ -176,10 +182,64 @@ int main()
                 { 0.0f, 0.0f, 0.0f },
                 { 0.0f, 0.0f, 1.0f },
                 { 0.0f, 0.0f, -1.0f },
+                150.0f,
                 1.0f,
                 -0.1f,
                 dotPose),
         "Non-positive radius and negative surface offset must fail closed.",
+        ok);
+
+    expect(
+        buildLaserDotPose(
+            { 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 1.0f },
+            { 0.0f, 0.0f, -1.0f },
+            400.0f,
+            0.55f,
+            0.1f,
+            dotPose) &&
+            near(dotPose.emissionScale, 13.25f, 0.001f),
+        "The dot must ramp intensity gradually without changing radius.",
+        ok);
+    expect(
+        buildLaserDotPose(
+            { 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 1.0f },
+            { 0.0f, 0.0f, -1.0f },
+            650.0f,
+            0.55f,
+            0.1f,
+            dotPose) &&
+            near(dotPose.emissionScale, 50.0f) &&
+            buildLaserDotPose(
+                { 0.0f, 0.0f, 0.0f },
+                { 0.0f, 0.0f, 1.0f },
+                { 0.0f, 0.0f, -1.0f },
+                1000.0f,
+                0.55f,
+                0.1f,
+                dotPose) &&
+            near(dotPose.emissionScale, 50.0f),
+        "The dot must reach but never exceed 50x at long range.",
+        ok);
+    expect(
+        !buildLaserDotPose(
+            { 0.0f, 0.0f, 0.0f },
+            { 0.0f, 0.0f, 1.0f },
+            { 0.0f, 0.0f, -1.0f },
+            std::numeric_limits<float>::quiet_NaN(),
+            0.55f,
+            0.1f,
+            dotPose) &&
+            !buildLaserDotPose(
+                { 0.0f, 0.0f, 0.0f },
+                { 0.0f, 0.0f, 1.0f },
+                { 0.0f, 0.0f, -1.0f },
+                -1.0f,
+                0.55f,
+                0.1f,
+                dotPose),
+        "Invalid hit distances must fail closed.",
         ok);
 
     return ok ? 0 : 1;

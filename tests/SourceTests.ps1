@@ -85,8 +85,11 @@ Require-Match 'Runtime fixed storage' $runtime `
     'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}RockProviderDebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
     'The single ray and impact marker must use bounded fixed storage.'
 Require-Match 'Runtime production dot' $runtime `
-    'settings\.dotEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*_laserDot\.show\(dotPose\)' `
-    'A valid raycast hit must drive the independently enabled production dot.'
+    'settings\.dotEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*_laserDot\.show\(dotPose\)' `
+    'A valid raycast hit and its distance must drive the independently enabled production dot.'
+Require-Match 'Runtime emission diagnostic' $runtime `
+    'stage=dot-visible[\s\S]*emissionScale=\{:\.3f\}[\s\S]*dotPose\.emissionScale' `
+    'The bounded visible-stage diagnostic must report the selected distance-compensated intensity.'
 Require-Match 'Runtime debug isolation' $runtime `
     'if\s*\(!settings\.debugVisualizer\)\s*\{\s*clearOverlay\(\);\s*return;\s*\}[\s\S]*publishDebugOverlayV1' `
     'The ROCK visualizer must remain available but independent from production rendering.'
@@ -131,9 +134,12 @@ Require-Match 'Dot scene shader ownership' $dotScene `
 Require-Match 'Dot additive intensity' $dotScene `
     'kDiscLayers[\s\S]*1\.0f[\s\S]*0\.42f[\s\S]*0\.14f[\s\S]*SetSrcBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kSrcAlpha\)[\s\S]*SetDestBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kOne\)' `
     'The visible marker must accumulate a broad halo, concentrated core, and white-hot center with additive blending.'
-Require-Match 'Dot verified HDR intensity' $dotScene `
-    'kEffectMaterialBaseColorScaleOffset\s*=\s*0x74[\s\S]*kLaserDotEmissionScale\s*=\s*50\.0f[\s\S]*SetMaterial\(sharedMaterial,\s*true\)[\s\S]*uniqueMaterial\s*==\s*sharedMaterial[\s\S]*std::memcpy\([\s\S]*kEffectMaterialBaseColorScaleOffset' `
-    'The marker must clone the shared effect material before applying the verified FO4VR 50x linear RGB scale.'
+Require-Match 'Dot distance-compensated intensity' $dotPolicy `
+    'kReferenceDotRadiusGame\s*=\s*0\.55f[\s\S]*kNearEmissionDistanceGame\s*=\s*150\.0f[\s\S]*kFullEmissionDistanceGame\s*=\s*650\.0f[\s\S]*kMinimumEmissionScale\s*=\s*1\.0f[\s\S]*kMaximumEmissionScale\s*=\s*50\.0f[\s\S]*radiusAdjustedDistance[\s\S]*std::clamp\([\s\S]*normalizedDistance\s*\*\s*normalizedDistance[\s\S]*\.emissionScale\s*=\s*emissionScaleFor' `
+    'The dot must preserve its near footprint while ramping emissive energy to 50x as its projected radius shrinks.'
+Require-Match 'Dot verified HDR material' $dotScene `
+    'kEffectMaterialBaseColorScaleOffset\s*=\s*0x74[\s\S]*SetMaterial\(sharedMaterial,\s*true\)[\s\S]*uniqueMaterial\s*==\s*sharedMaterial[\s\S]*setLaserDotEmissionScale\([\s\S]*std::memcpy\([\s\S]*kEffectMaterialBaseColorScaleOffset[\s\S]*pose\.emissionScale' `
+    'The marker must clone the shared effect material before writing the verified FO4VR linear RGB scale per pose.'
 Require-Match 'Dot scene attachment' $dotScene `
     'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
     'The dot must render in the live world scene and update only its transform and visibility.'

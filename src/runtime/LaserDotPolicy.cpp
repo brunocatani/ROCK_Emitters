@@ -1,11 +1,18 @@
 #include "runtime/LaserDotPolicy.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace rock_emitters::laser_dot_policy
 {
     namespace
     {
+        constexpr float kReferenceDotRadiusGame = 0.55f;
+        constexpr float kNearEmissionDistanceGame = 150.0f;
+        constexpr float kFullEmissionDistanceGame = 650.0f;
+        constexpr float kMinimumEmissionScale = 1.0f;
+        constexpr float kMaximumEmissionScale = 50.0f;
+
         [[nodiscard]] bool finiteVector(const Vec3& value) noexcept
         {
             return std::isfinite(value.x) &&
@@ -54,20 +61,48 @@ namespace rock_emitters::laser_dot_policy
             };
             return finiteVector(out);
         }
+
+        [[nodiscard]] float emissionScaleFor(
+            const float hitDistanceGame,
+            const float radiusGame) noexcept
+        {
+            const float radiusAdjustedDistance =
+                hitDistanceGame *
+                (kReferenceDotRadiusGame / radiusGame);
+            if (!std::isfinite(radiusAdjustedDistance)) {
+                return kMaximumEmissionScale;
+            }
+
+            const float normalizedDistance = std::clamp(
+                (radiusAdjustedDistance -
+                    kNearEmissionDistanceGame) /
+                    (kFullEmissionDistanceGame -
+                        kNearEmissionDistanceGame),
+                0.0f,
+                1.0f);
+            return kMinimumEmissionScale +
+                   (kMaximumEmissionScale -
+                       kMinimumEmissionScale) *
+                       normalizedDistance *
+                       normalizedDistance;
+        }
     }
 
     bool buildLaserDotPose(
         const Vec3& hitPointGame,
         const Vec3& hitNormalGame,
         const Vec3& incomingDirectionGame,
+        const float hitDistanceGame,
         const float radiusGame,
         const float surfaceOffsetGame,
         LaserDotPose& outPose) noexcept
     {
         outPose = {};
         if (!finiteVector(hitPointGame) ||
+            !std::isfinite(hitDistanceGame) ||
             !std::isfinite(radiusGame) ||
             !std::isfinite(surfaceOffsetGame) ||
+            hitDistanceGame < 0.0f ||
             radiusGame <= 0.0f ||
             surfaceOffsetGame < 0.0f) {
             return false;
@@ -122,6 +157,9 @@ namespace rock_emitters::laser_dot_policy
             .tangentY = tangentY,
             .normal = normal,
             .radiusGame = radiusGame,
+            .emissionScale = emissionScaleFor(
+                hitDistanceGame,
+                radiusGame),
         };
         return true;
     }

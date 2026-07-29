@@ -13,12 +13,14 @@ namespace rock_emitters::laser_dot_policy
         Vec3 tangentY{};
         Vec3 normal{};
         float radiusGame{ 0.0f };
+        float emissionScale{ 1.0f };
     };
 
     [[nodiscard]] bool buildLaserDotPose(
         const Vec3& hitPointGame,
         const Vec3& hitNormalGame,
         const Vec3& incomingDirectionGame,
+        float hitDistanceGame,
         float radiusGame,
         float surfaceOffsetGame,
         LaserDotPose& outPose) noexcept;
