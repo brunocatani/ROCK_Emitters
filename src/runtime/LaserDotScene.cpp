@@ -19,6 +19,7 @@ namespace rock_emitters
             kCreateDefaultEffectPropertyRva = 0x2939800;
         constexpr std::size_t
             kEffectMaterialBaseColorScaleOffset = 0x74;
+        constexpr float kLaserDotEmissionScale = 4.0f;
         constexpr std::size_t kDiscSegments = 16;
         constexpr std::size_t kDiscLayerCount = 3;
         constexpr std::size_t kDiscVertexCount =
@@ -48,19 +49,20 @@ namespace rock_emitters
 
         /*
          * These overlapping fans intentionally accumulate under additive
-         * blending. The full-radius fan supplies the red halo, while the
-         * smaller fans saturate a compact core without increasing the
-         * configured footprint or adding another scene object.
+         * blending. With the fixed 4x material scale, the full-radius fan's
+         * 0.15 center alpha remains below HDR white (0.6) and cannot create a
+         * broad bloom cloud. Only the smaller fans exceed white, concentrating
+         * the visible energy into the core.
          */
         constexpr std::array<DiscLayer, kDiscLayerCount> kDiscLayers{
             DiscLayer{
                 1.0f,
-                { 1.0f, 0.015f, 0.0f, 0.65f },
+                { 1.0f, 0.015f, 0.0f, 0.15f },
                 { 1.0f, 0.0f, 0.0f, 0.0f },
             },
             DiscLayer{
                 0.42f,
-                { 1.0f, 0.16f, 0.02f, 1.0f },
+                { 1.0f, 0.16f, 0.02f, 0.55f },
                 { 1.0f, 0.005f, 0.0f, 0.0f },
             },
             DiscLayer{
@@ -160,7 +162,7 @@ namespace rock_emitters
              *   unique-clone path at 0x142874767.
              *
              * The factory installs a shared default material. Clone it before
-             * changing its scale at runtime so no unrelated effect geometry
+             * setting the bounded fixed scale so no unrelated effect geometry
              * can inherit ROCK's laser-dot intensity.
              */
             auto* sharedMaterial = shaderProperty->material;
@@ -170,33 +172,14 @@ namespace rock_emitters
                 uniqueMaterial == sharedMaterial) {
                 return false;
             }
-            return true;
-        }
 
-        [[nodiscard]] bool setLaserDotEmissionScale(
-            RE::BSShaderProperty* shaderProperty,
-            const float emissionScale) noexcept
-        {
-            if (!shaderProperty ||
-                !shaderProperty->material ||
-                !std::isfinite(emissionScale) ||
-                emissionScale <= 0.0f) {
-                return false;
-            }
-
-            /*
-             * FO4VR reads +0x74 directly while preparing this effect
-             * material's draw constants. Updating the unique material value
-             * here avoids a per-frame scene material rebuild.
-             */
             auto* materialBytes =
-                reinterpret_cast<std::uint8_t*>(
-                    shaderProperty->material);
+                reinterpret_cast<std::uint8_t*>(uniqueMaterial);
             std::memcpy(
                 materialBytes +
                     kEffectMaterialBaseColorScaleOffset,
-                std::addressof(emissionScale),
-                sizeof(emissionScale));
+                std::addressof(kLaserDotEmissionScale),
+                sizeof(kLaserDotEmissionScale));
             return true;
         }
 
@@ -457,7 +440,7 @@ namespace rock_emitters
         _shape = std::move(shape);
         _factoryFailureLogged = false;
         logger::info(
-            "Created persistent distance-compensated laser-dot "
+            "Created persistent stable-footprint 4x laser-dot "
             "core and halo ({} layers, {} vertices, {} triangles).",
             kDiscLayerCount,
             kDiscVertexCount,
@@ -505,17 +488,6 @@ namespace rock_emitters
             return false;
         }
 
-        auto& runtimeData = _shape->GetRuntimeData();
-        auto* shaderProperty =
-            static_cast<RE::BSShaderProperty*>(
-                runtimeData.properties[1].get());
-        if (!setLaserDotEmissionScale(
-                shaderProperty,
-                pose.emissionScale)) {
-            hide();
-            return false;
-        }
-
         RE::NiTransform desiredWorld{};
         desiredWorld.translate = {
             pose.centerGame.x,
@@ -531,7 +503,7 @@ namespace rock_emitters
         desiredWorld.rotate.entry[2][0] = pose.normal.x;
         desiredWorld.rotate.entry[2][1] = pose.normal.y;
         desiredWorld.rotate.entry[2][2] = pose.normal.z;
-        desiredWorld.scale = pose.radiusGame;
+        desiredWorld.scale = pose.renderRadiusGame;
         if (!finiteTransform(desiredWorld) ||
             !_parent ||
             !finiteTransform(_parent->world)) {

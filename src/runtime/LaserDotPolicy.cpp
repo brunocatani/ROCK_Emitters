@@ -7,11 +7,7 @@ namespace rock_emitters::laser_dot_policy
 {
     namespace
     {
-        constexpr float kReferenceDotRadiusGame = 0.55f;
-        constexpr float kNearEmissionDistanceGame = 150.0f;
-        constexpr float kFullEmissionDistanceGame = 650.0f;
-        constexpr float kMinimumEmissionScale = 1.0f;
-        constexpr float kMaximumEmissionScale = 50.0f;
+        constexpr float kStableFootprintDistanceGame = 300.0f;
 
         [[nodiscard]] bool finiteVector(const Vec3& value) noexcept
         {
@@ -62,29 +58,23 @@ namespace rock_emitters::laser_dot_policy
             return finiteVector(out);
         }
 
-        [[nodiscard]] float emissionScaleFor(
+        [[nodiscard]] float renderRadiusFor(
             const float hitDistanceGame,
             const float radiusGame) noexcept
         {
-            const float radiusAdjustedDistance =
-                hitDistanceGame *
-                (kReferenceDotRadiusGame / radiusGame);
-            if (!std::isfinite(radiusAdjustedDistance)) {
-                return kMaximumEmissionScale;
-            }
-
-            const float normalizedDistance = std::clamp(
-                (radiusAdjustedDistance -
-                    kNearEmissionDistanceGame) /
-                    (kFullEmissionDistanceGame -
-                        kNearEmissionDistanceGame),
-                0.0f,
-                1.0f);
-            return kMinimumEmissionScale +
-                   (kMaximumEmissionScale -
-                       kMinimumEmissionScale) *
-                       normalizedDistance *
-                       normalizedDistance;
+            /*
+             * Below three hundred game units the INI radius remains the
+             * literal world-space radius. Beyond that point, linear
+             * distance scaling prevents the projected disc from collapsing
+             * into unstable subpixel coverage. Unlike HDR amplification,
+             * this preserves a small angular footprint without feeding a
+             * large halo into the bloom pass.
+             */
+            const float distanceScale = std::max(
+                1.0f,
+                hitDistanceGame /
+                    kStableFootprintDistanceGame);
+            return radiusGame * distanceScale;
         }
     }
 
@@ -151,15 +141,20 @@ namespace rock_emitters::laser_dot_policy
             return false;
         }
 
+        const float renderRadiusGame =
+            renderRadiusFor(hitDistanceGame, radiusGame);
+        if (!std::isfinite(renderRadiusGame) ||
+            renderRadiusGame <= 0.0f) {
+            return false;
+        }
+
         outPose = {
             .centerGame = center,
             .tangentX = tangentX,
             .tangentY = tangentY,
             .normal = normal,
-            .radiusGame = radiusGame,
-            .emissionScale = emissionScaleFor(
-                hitDistanceGame,
-                radiusGame),
+            .configuredRadiusGame = radiusGame,
+            .renderRadiusGame = renderRadiusGame,
         };
         return true;
     }

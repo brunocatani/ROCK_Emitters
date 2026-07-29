@@ -543,12 +543,13 @@ namespace rock_emitters
                     logger::warn(
                         "Laser trace stage=dot-scene-rejected "
                         "center=({:.3f},{:.3f},{:.3f}) "
-                        "radius={:.3f} emissionScale={:.3f}.",
+                        "configuredRadius={:.3f} "
+                        "renderRadius={:.3f}.",
                         dotPose.centerGame.x,
                         dotPose.centerGame.y,
                         dotPose.centerGame.z,
-                        dotPose.radiusGame,
-                        dotPose.emissionScale);
+                        dotPose.configuredRadiusGame,
+                        dotPose.renderRadiusGame);
                 }
                 _laserDot.hide();
             } else if (logDiagnosticOnce(
@@ -556,13 +557,15 @@ namespace rock_emitters
                 logger::info(
                     "Laser trace stage=dot-visible "
                     "hitDistance={:.3f} hit=({:.3f},{:.3f},"
-                    "{:.3f}) normalValid={} emissionScale={:.3f}.",
+                    "{:.3f}) normalValid={} configuredRadius={:.3f} "
+                    "renderRadius={:.3f}.",
                     raycast.hitDistanceGame,
                     raycast.hitPointGame.x,
                     raycast.hitPointGame.y,
                     raycast.hitPointGame.z,
                     normalValid,
-                    dotPose.emissionScale);
+                    dotPose.configuredRadiusGame,
+                    dotPose.renderRadiusGame);
             }
         } else {
             if (settings.dotEnabled &&

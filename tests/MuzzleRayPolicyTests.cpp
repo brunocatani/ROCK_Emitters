@@ -109,9 +109,9 @@ int main()
         near(dotPose.centerGame.x, 10.0f) &&
             near(dotPose.centerGame.y, 20.0f) &&
             near(dotPose.centerGame.z, 30.05f) &&
-            near(dotPose.radiusGame, 0.55f) &&
-            near(dotPose.emissionScale, 1.0f),
-        "The dot must retain its configured footprint and near intensity.",
+            near(dotPose.configuredRadiusGame, 0.55f) &&
+            near(dotPose.renderRadiusGame, 0.55f),
+        "The dot must retain its configured world radius at close range.",
         ok);
     const auto dotProduct =
         [](const Vec3& left, const Vec3& right) noexcept {
@@ -198,8 +198,11 @@ int main()
             0.55f,
             0.1f,
             dotPose) &&
-            near(dotPose.emissionScale, 13.25f, 0.001f),
-        "The dot must ramp intensity gradually without changing radius.",
+            near(
+                dotPose.renderRadiusGame,
+                0.733333f,
+                0.001f),
+        "The dot must grow geometrically once its footprint reaches the stable-distance floor.",
         ok);
     expect(
         buildLaserDotPose(
@@ -210,7 +213,10 @@ int main()
             0.55f,
             0.1f,
             dotPose) &&
-            near(dotPose.emissionScale, 50.0f) &&
+            near(
+                dotPose.renderRadiusGame,
+                1.191667f,
+                0.001f) &&
             buildLaserDotPose(
                 { 0.0f, 0.0f, 0.0f },
                 { 0.0f, 0.0f, 1.0f },
@@ -219,8 +225,11 @@ int main()
                 0.55f,
                 0.1f,
                 dotPose) &&
-            near(dotPose.emissionScale, 50.0f),
-        "The dot must reach but never exceed 50x at long range.",
+            near(
+                dotPose.renderRadiusGame,
+                1.833333f,
+                0.001f),
+        "The far dot must preserve a constant angular footprint without HDR distance amplification.",
         ok);
     expect(
         !buildLaserDotPose(
