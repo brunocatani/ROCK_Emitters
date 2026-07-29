@@ -17,6 +17,9 @@ namespace rock_emitters
         constexpr std::uintptr_t kCreateTriShapeRva = 0x29389E0;
         constexpr std::uintptr_t
             kCreateDefaultEffectPropertyRva = 0x2939800;
+        constexpr std::size_t
+            kEffectMaterialBaseColorScaleOffset = 0x74;
+        constexpr float kLaserDotEmissionScale = 50.0f;
         constexpr std::size_t kDiscSegments = 16;
         constexpr std::size_t kDiscLayerCount = 3;
         constexpr std::size_t kDiscVertexCount =
@@ -139,6 +142,44 @@ namespace rock_emitters
                 0x33,
                 0x36,
                 object);
+        }
+
+        [[nodiscard]] bool configureLaserDotMaterial(
+            RE::BSShaderProperty* shaderProperty) noexcept
+        {
+            if (!shaderProperty ||
+                !shaderProperty->material) {
+                return false;
+            }
+
+            /*
+             * FO4VR 1.2.72 evidence:
+             * - 0x14289455C initializes BSEffectShaderMaterial +0x74 to 1.0.
+             * - 0x1428CF0E1..0x1428CF108 multiplies RGB at +0x38,
+             *   +0x3C, and +0x40 by the +0x74 scale before gamma encoding.
+             * - BSShaderProperty::SetMaterial(material, true) reaches the
+             *   unique-clone path at 0x142874767.
+             *
+             * The factory installs a shared default material. Clone it before
+             * changing the verified scale so no unrelated effect geometry can
+             * inherit ROCK's laser-dot intensity.
+             */
+            auto* sharedMaterial = shaderProperty->material;
+            shaderProperty->SetMaterial(sharedMaterial, true);
+            auto* uniqueMaterial = shaderProperty->material;
+            if (!uniqueMaterial ||
+                uniqueMaterial == sharedMaterial) {
+                return false;
+            }
+
+            auto* materialBytes =
+                reinterpret_cast<std::uint8_t*>(uniqueMaterial);
+            std::memcpy(
+                materialBytes +
+                    kEffectMaterialBaseColorScaleOffset,
+                std::addressof(kLaserDotEmissionScale),
+                sizeof(kLaserDotEmissionScale));
+            return true;
         }
 
         [[nodiscard]] RE::NiNode* currentPlayerWorldRoot() noexcept
@@ -361,6 +402,15 @@ namespace rock_emitters
         shaderProperty->flags.reset(
             RE::BSShaderProperty::EShaderPropertyFlag::
                 kZBufferWrite);
+        if (!configureLaserDotMaterial(shaderProperty)) {
+            if (!_factoryFailureLogged) {
+                logger::error(
+                    "FO4VR rejected the unique 50x laser-dot "
+                    "effect material.");
+                _factoryFailureLogged = true;
+            }
+            return false;
+        }
 
         auto alphaProperty =
             RE::make_nismart<RE::NiAlphaProperty>();
@@ -389,8 +439,8 @@ namespace rock_emitters
         _shape = std::move(shape);
         _factoryFailureLogged = false;
         logger::info(
-            "Created persistent additive laser-dot core and halo "
-            "({} layers, {} vertices, {} triangles).",
+            "Created persistent 50x emissive laser-dot core and "
+            "halo ({} layers, {} vertices, {} triangles).",
             kDiscLayerCount,
             kDiscVertexCount,
             kDiscTriangleCount);

@@ -131,6 +131,9 @@ Require-Match 'Dot scene shader ownership' $dotScene `
 Require-Match 'Dot additive intensity' $dotScene `
     'kDiscLayers[\s\S]*1\.0f[\s\S]*0\.42f[\s\S]*0\.14f[\s\S]*SetSrcBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kSrcAlpha\)[\s\S]*SetDestBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kOne\)' `
     'The visible marker must accumulate a broad halo, concentrated core, and white-hot center with additive blending.'
+Require-Match 'Dot verified HDR intensity' $dotScene `
+    'kEffectMaterialBaseColorScaleOffset\s*=\s*0x74[\s\S]*kLaserDotEmissionScale\s*=\s*50\.0f[\s\S]*SetMaterial\(sharedMaterial,\s*true\)[\s\S]*uniqueMaterial\s*==\s*sharedMaterial[\s\S]*std::memcpy\([\s\S]*kEffectMaterialBaseColorScaleOffset' `
+    'The marker must clone the shared effect material before applying the verified FO4VR 50x linear RGB scale.'
 Require-Match 'Dot scene attachment' $dotScene `
     'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*worldToParentLocal[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
     'The dot must render in the live world scene and update only its transform and visibility.'
