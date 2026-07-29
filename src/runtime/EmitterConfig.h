@@ -12,9 +12,12 @@ namespace rock_emitters
     {
         bool enabled{ true };
         bool dotEnabled{ true };
+        bool hitLightEnabled{ true };
         bool debugVisualizer{ false };
         float dotRadiusGame{ 0.55f };
         float dotSurfaceOffsetGame{ 0.05f };
+        float hitLightIntensity{ 2.0f };
+        float hitLightSurfaceOffsetGame{ 0.75f };
     };
 
     // The service thread owns all filesystem access. ROCK's frame callback
@@ -51,9 +54,13 @@ namespace rock_emitters
         std::atomic_uint64_t _settingsRevision{ 0 };
         std::atomic_bool _enabled{ true };
         std::atomic_bool _dotEnabled{ true };
+        std::atomic_bool _hitLightEnabled{ true };
         std::atomic_bool _debugVisualizer{ false };
         std::atomic<float> _dotRadiusGame{ 0.55f };
         std::atomic<float> _dotSurfaceOffsetGame{ 0.05f };
+        std::atomic<float> _hitLightIntensity{ 2.0f };
+        std::atomic<float>
+            _hitLightSurfaceOffsetGame{ 0.75f };
         bool _initialized{ false };
         bool _missingFileLogged{ false };
     };

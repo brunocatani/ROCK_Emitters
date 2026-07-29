@@ -23,9 +23,13 @@ namespace rock_emitters
         constexpr std::uint32_t kDiagnosticGenerationMismatch = 1u << 3;
         constexpr std::uint32_t kDiagnosticRayInvalid = 1u << 4;
         constexpr std::uint32_t kDiagnosticRaycastMiss = 1u << 5;
-        constexpr std::uint32_t kDiagnosticDotPoseInvalid = 1u << 6;
+        constexpr std::uint32_t kDiagnosticHitPoseInvalid = 1u << 6;
         constexpr std::uint32_t kDiagnosticDotSceneRejected = 1u << 7;
         constexpr std::uint32_t kDiagnosticDotVisible = 1u << 8;
+        constexpr std::uint32_t
+            kDiagnosticHitLightSceneRejected = 1u << 9;
+        constexpr std::uint32_t
+            kDiagnosticHitLightVisible = 1u << 10;
 
         [[nodiscard]] bool hasGripStateFlag(
             const std::uint32_t flags,
@@ -254,8 +258,9 @@ namespace rock_emitters
             std::memory_order_release);
         logger::info(
             "Connected to ROCK V1: owner={}, callback={}; the native "
-            "surface dot and optional debug visualizer share one "
-            "exact-origin muzzle ray per enabled frame.",
+            "surface dot, non-shadow hit light, and optional debug "
+            "visualizer share one exact-origin muzzle ray per enabled "
+            "frame.",
             handle.ownerToken,
             callbackToken);
         return true;
@@ -289,6 +294,18 @@ namespace rock_emitters
         _lastOverlayResult = -1;
     }
 
+    void LaserRuntime::hideHitEffects() noexcept
+    {
+        _laserDot.hide();
+        _hitLight.hide();
+    }
+
+    void LaserRuntime::resetHitEffects() noexcept
+    {
+        _laserDot.reset();
+        _hitLight.reset();
+    }
+
     void LaserRuntime::clearOverlay() noexcept
     {
         if (!_overlayPublished) {
@@ -317,14 +334,14 @@ namespace rock_emitters
                 false,
                 std::memory_order_acq_rel)) {
             clearOverlay();
-            _laserDot.reset();
+            resetHitEffects();
             _worldGeneration = 0;
             resetWeaponState();
         }
 
         if (_worldGeneration != snapshot.worldGeneration) {
             clearOverlay();
-            _laserDot.reset();
+            resetHitEffects();
             resetWeaponState();
             _worldGeneration = snapshot.worldGeneration;
         }
@@ -332,34 +349,37 @@ namespace rock_emitters
         const auto settings = _config.snapshot();
         if (!settings.enabled ||
             (!settings.dotEnabled &&
+             !settings.hitLightEnabled &&
              !settings.debugVisualizer) ||
             snapshot.providerReady == 0 ||
             snapshot.menuBlocking != 0 ||
             snapshot.configBlocking != 0 ||
-            snapshot.weaponGenerationKey == 0) {
+             snapshot.weaponGenerationKey == 0) {
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             resetWeaponState();
             return;
         }
 
         if (_weaponGenerationKey != snapshot.weaponGenerationKey) {
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             resetWeaponState();
             _weaponGenerationKey = snapshot.weaponGenerationKey;
             logger::info(
-                "Weapon generation {}: laser dot={}, debug visualizer={}.",
+                "Weapon generation {}: laser dot={}, hit light={}, "
+                "debug visualizer={}.",
                 _weaponGenerationKey,
                 settings.dotEnabled,
+                settings.hitLightEnabled,
                 settings.debugVisualizer);
         }
 
         /*
-         * A missing dot can fail at several independent provider, raycast,
-         * policy, or scene gates. Record each reached stage only once per
-         * weapon generation so one runtime session identifies the broken gate
-         * without adding per-frame logging to ROCK's callback.
+         * A missing impact effect can fail at independent provider, raycast,
+         * policy, mesh-scene, light-scene, or renderer-registration gates.
+         * Record each reached stage once per weapon generation so one runtime
+         * session identifies the broken gate without per-frame log traffic.
          */
         const auto logDiagnosticOnce =
             [this](const std::uint32_t stage) noexcept {
@@ -383,7 +403,7 @@ namespace rock_emitters
                     snapshot.weaponGenerationKey);
             }
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             return;
         }
         if (!hasGripStateFlag(
@@ -398,7 +418,7 @@ namespace rock_emitters
                     snapshot.weaponGenerationKey);
             }
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             return;
         }
         if (!hasGripStateFlag(
@@ -423,7 +443,7 @@ namespace rock_emitters
                     weaponState.muzzleDirectionGame.z);
             }
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             return;
         }
         if (weaponState.weaponGenerationKey !=
@@ -437,7 +457,7 @@ namespace rock_emitters
                     snapshot.weaponGenerationKey);
             }
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             return;
         }
 
@@ -460,7 +480,7 @@ namespace rock_emitters
                     weaponState.muzzleDirectionGame.z);
             }
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             return;
         }
 
@@ -489,7 +509,7 @@ namespace rock_emitters
             static_cast<int>(raycastResult);
         if (raycastResult != RockProviderResultV1::Ok) {
             clearOverlay();
-            _laserDot.hide();
+            hideHitEffects();
             if (_lastRaycastResult != raycastResultValue) {
                 logger::warn(
                     "World raycast unavailable (result {}).",
@@ -507,8 +527,10 @@ namespace rock_emitters
                 RockProviderWorldRaycastResultFlagV1::NormalValid);
         const bool normalValid =
             (raycast.flags & normalFlag) != 0;
-        if (settings.dotEnabled && raycast.hit != 0) {
-            laser_dot_policy::LaserDotPose dotPose{};
+        const bool hitEffectEnabled =
+            settings.dotEnabled || settings.hitLightEnabled;
+        if (hitEffectEnabled && raycast.hit != 0) {
+            laser_dot_policy::LaserDotPose hitPose{};
             const Vec3 hitNormal = normalValid ?
                 toVector(raycast.hitNormalGame) :
                 Vec3{};
@@ -519,11 +541,11 @@ namespace rock_emitters
                     raycast.hitDistanceGame,
                     settings.dotRadiusGame,
                     settings.dotSurfaceOffsetGame,
-                    dotPose)) {
+                    hitPose)) {
                 if (logDiagnosticOnce(
-                        kDiagnosticDotPoseInvalid)) {
+                        kDiagnosticHitPoseInvalid)) {
                     logger::warn(
-                        "Laser trace stage=dot-pose-invalid "
+                        "Laser trace stage=hit-pose-invalid "
                         "hitDistance={:.3f} hit=({:.3f},{:.3f},"
                         "{:.3f}) normalValid={} normal=({:.6f},"
                         "{:.6f},{:.6f}).",
@@ -536,39 +558,76 @@ namespace rock_emitters
                         raycast.hitNormalGame.y,
                         raycast.hitNormalGame.z);
                 }
-                _laserDot.hide();
-            } else if (!_laserDot.show(dotPose)) {
-                if (logDiagnosticOnce(
-                        kDiagnosticDotSceneRejected)) {
-                    logger::warn(
-                        "Laser trace stage=dot-scene-rejected "
-                        "center=({:.3f},{:.3f},{:.3f}) "
-                        "configuredRadius={:.3f} "
+                hideHitEffects();
+            } else {
+                if (!settings.dotEnabled) {
+                    _laserDot.hide();
+                } else if (!_laserDot.show(hitPose)) {
+                    if (logDiagnosticOnce(
+                            kDiagnosticDotSceneRejected)) {
+                        logger::warn(
+                            "Laser trace stage=dot-scene-rejected "
+                            "center=({:.3f},{:.3f},{:.3f}) "
+                            "configuredRadius={:.3f} "
+                            "renderRadius={:.3f}.",
+                            hitPose.centerGame.x,
+                            hitPose.centerGame.y,
+                            hitPose.centerGame.z,
+                            hitPose.configuredRadiusGame,
+                            hitPose.renderRadiusGame);
+                    }
+                    _laserDot.hide();
+                } else if (logDiagnosticOnce(
+                               kDiagnosticDotVisible)) {
+                    logger::info(
+                        "Laser trace stage=dot-visible "
+                        "hitDistance={:.3f} hit=({:.3f},{:.3f},"
+                        "{:.3f}) normalValid={} configuredRadius={:.3f} "
                         "renderRadius={:.3f}.",
-                        dotPose.centerGame.x,
-                        dotPose.centerGame.y,
-                        dotPose.centerGame.z,
-                        dotPose.configuredRadiusGame,
-                        dotPose.renderRadiusGame);
+                        raycast.hitDistanceGame,
+                        raycast.hitPointGame.x,
+                        raycast.hitPointGame.y,
+                        raycast.hitPointGame.z,
+                        normalValid,
+                        hitPose.configuredRadiusGame,
+                        hitPose.renderRadiusGame);
                 }
-                _laserDot.hide();
-            } else if (logDiagnosticOnce(
-                           kDiagnosticDotVisible)) {
-                logger::info(
-                    "Laser trace stage=dot-visible "
-                    "hitDistance={:.3f} hit=({:.3f},{:.3f},"
-                    "{:.3f}) normalValid={} configuredRadius={:.3f} "
-                    "renderRadius={:.3f}.",
-                    raycast.hitDistanceGame,
-                    raycast.hitPointGame.x,
-                    raycast.hitPointGame.y,
-                    raycast.hitPointGame.z,
-                    normalValid,
-                    dotPose.configuredRadiusGame,
-                    dotPose.renderRadiusGame);
+
+                if (!settings.hitLightEnabled) {
+                    _hitLight.hide();
+                } else if (!_hitLight.show(
+                               hitPose,
+                               settings.hitLightIntensity,
+                               settings
+                                   .hitLightSurfaceOffsetGame)) {
+                    if (logDiagnosticOnce(
+                            kDiagnosticHitLightSceneRejected)) {
+                        logger::warn(
+                            "Laser trace "
+                            "stage=hit-light-scene-rejected "
+                            "center=({:.3f},{:.3f},{:.3f}) "
+                            "intensity={:.3f} surfaceOffset={:.3f}.",
+                            hitPose.centerGame.x,
+                            hitPose.centerGame.y,
+                            hitPose.centerGame.z,
+                            settings.hitLightIntensity,
+                            settings
+                                .hitLightSurfaceOffsetGame);
+                    }
+                    _hitLight.hide();
+                } else if (logDiagnosticOnce(
+                               kDiagnosticHitLightVisible)) {
+                    logger::info(
+                        "Laser trace stage=hit-light-visible "
+                        "hitDistance={:.3f} intensity={:.3f} "
+                        "surfaceOffset={:.3f}.",
+                        raycast.hitDistanceGame,
+                        settings.hitLightIntensity,
+                        settings.hitLightSurfaceOffsetGame);
+                }
             }
         } else {
-            if (settings.dotEnabled &&
+            if (hitEffectEnabled &&
                 logDiagnosticOnce(kDiagnosticRaycastMiss)) {
                 logger::info(
                     "Laser trace stage=raycast-miss "
@@ -585,7 +644,7 @@ namespace rock_emitters
                     raycast.hitPointGame.y,
                     raycast.hitPointGame.z);
             }
-            _laserDot.hide();
+            hideHitEffects();
         }
 
         if (!settings.debugVisualizer) {

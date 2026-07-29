@@ -3,6 +3,7 @@
 #include "ROCKProviderApi.h"
 #include "runtime/EmitterConfig.h"
 #include "runtime/LaserDotScene.h"
+#include "runtime/LaserHitLightScene.h"
 
 #include <atomic>
 #include <cstdint>
@@ -32,10 +33,13 @@ namespace rock_emitters
         void processFrame(
             const rock::provider::RockProviderFrameSnapshot& snapshot);
         void resetWeaponState() noexcept;
+        void hideHitEffects() noexcept;
+        void resetHitEffects() noexcept;
         void clearOverlay() noexcept;
 
         EmitterConfig _config{};
         LaserDotScene _laserDot{};
+        LaserHitLightScene _hitLight{};
         std::atomic_bool _discoveryStarted{ false };
         std::atomic_bool _sessionResetRequested{ false };
         std::atomic_uint64_t _ownerToken{ 0 };

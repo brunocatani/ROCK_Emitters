@@ -20,9 +20,12 @@ namespace rock_emitters
             "[Main]\n"
             "bEnabled = true\n"
             "bDotEnabled = true\n"
+            "bHitLightEnabled = true\n"
             "bDebugVisualizer = false\n"
             "fDotRadius = 0.55\n"
-            "fDotSurfaceOffset = 0.05\n";
+            "fDotSurfaceOffset = 0.05\n"
+            "fHitLightIntensity = 2.0\n"
+            "fHitLightSurfaceOffset = 0.75\n";
 
         [[nodiscard]] std::string trim(const std::string_view value)
         {
@@ -149,9 +152,12 @@ namespace rock_emitters
             bool mainSeen = false;
             bool enabledSeen = false;
             bool dotEnabledSeen = false;
+            bool hitLightEnabledSeen = false;
             bool debugVisualizerSeen = false;
             bool dotRadiusSeen = false;
             bool dotSurfaceOffsetSeen = false;
+            bool hitLightIntensitySeen = false;
+            bool hitLightSurfaceOffsetSeen = false;
             std::string line;
             std::size_t lineNumber = 0;
             while (std::getline(input, line)) {
@@ -221,6 +227,24 @@ namespace rock_emitters
                     dotEnabledSeen = true;
                 } else if (equalsIgnoreCase(
                                key,
+                               "bHitLightEnabled")) {
+                    if (hitLightEnabledSeen) {
+                        error =
+                            "duplicate [Main] "
+                            "bHitLightEnabled entry";
+                        return std::nullopt;
+                    }
+                    if (!parseBool(
+                            value,
+                            settings.hitLightEnabled)) {
+                        error =
+                            "invalid [Main] "
+                            "bHitLightEnabled value";
+                        return std::nullopt;
+                    }
+                    hitLightEnabledSeen = true;
+                } else if (equalsIgnoreCase(
+                               key,
                                "bDebugVisualizer")) {
                     if (debugVisualizerSeen) {
                         error =
@@ -274,6 +298,49 @@ namespace rock_emitters
                         return std::nullopt;
                     }
                     dotSurfaceOffsetSeen = true;
+                } else if (equalsIgnoreCase(
+                               key,
+                               "fHitLightIntensity")) {
+                    if (hitLightIntensitySeen) {
+                        error =
+                            "duplicate [Main] "
+                            "fHitLightIntensity entry";
+                        return std::nullopt;
+                    }
+                    if (!parseFloat(
+                            value,
+                            settings.hitLightIntensity) ||
+                        settings.hitLightIntensity < 0.05f ||
+                        settings.hitLightIntensity > 10.0f) {
+                        error =
+                            "[Main] fHitLightIntensity must be "
+                            "finite and within [0.05, 10.0]";
+                        return std::nullopt;
+                    }
+                    hitLightIntensitySeen = true;
+                } else if (equalsIgnoreCase(
+                               key,
+                               "fHitLightSurfaceOffset")) {
+                    if (hitLightSurfaceOffsetSeen) {
+                        error =
+                            "duplicate [Main] "
+                            "fHitLightSurfaceOffset entry";
+                        return std::nullopt;
+                    }
+                    if (!parseFloat(
+                            value,
+                            settings
+                                .hitLightSurfaceOffsetGame) ||
+                        settings.hitLightSurfaceOffsetGame <
+                            0.05f ||
+                        settings.hitLightSurfaceOffsetGame >
+                            4.0f) {
+                        error =
+                            "[Main] fHitLightSurfaceOffset must "
+                            "be finite and within [0.05, 4.0]";
+                        return std::nullopt;
+                    }
+                    hitLightSurfaceOffsetSeen = true;
                 }
             }
 
@@ -309,6 +376,9 @@ namespace rock_emitters
                     _enabled.load(std::memory_order_relaxed),
                 .dotEnabled =
                     _dotEnabled.load(std::memory_order_relaxed),
+                .hitLightEnabled =
+                    _hitLightEnabled.load(
+                        std::memory_order_relaxed),
                 .debugVisualizer =
                     _debugVisualizer.load(
                         std::memory_order_relaxed),
@@ -316,6 +386,12 @@ namespace rock_emitters
                     _dotRadiusGame.load(std::memory_order_relaxed),
                 .dotSurfaceOffsetGame =
                     _dotSurfaceOffsetGame.load(
+                        std::memory_order_relaxed),
+                .hitLightIntensity =
+                    _hitLightIntensity.load(
+                        std::memory_order_relaxed),
+                .hitLightSurfaceOffsetGame =
+                    _hitLightSurfaceOffsetGame.load(
                         std::memory_order_relaxed),
             };
             const auto after =
@@ -334,6 +410,9 @@ namespace rock_emitters
         _dotEnabled.store(
             settings.dotEnabled,
             std::memory_order_relaxed);
+        _hitLightEnabled.store(
+            settings.hitLightEnabled,
+            std::memory_order_relaxed);
         _debugVisualizer.store(
             settings.debugVisualizer,
             std::memory_order_relaxed);
@@ -342,6 +421,12 @@ namespace rock_emitters
             std::memory_order_relaxed);
         _dotSurfaceOffsetGame.store(
             settings.dotSurfaceOffsetGame,
+            std::memory_order_relaxed);
+        _hitLightIntensity.store(
+            settings.hitLightIntensity,
+            std::memory_order_relaxed);
+        _hitLightSurfaceOffsetGame.store(
+            settings.hitLightSurfaceOffsetGame,
             std::memory_order_relaxed);
         _settingsRevision.fetch_add(1, std::memory_order_release);
     }
@@ -392,14 +477,18 @@ namespace rock_emitters
         _missingFileLogged = false;
         logger::info(
             "ROCK Emitters config {}: enabled={}, dot={}, "
-            "debugVisualizer={}, radius={:.3f}, "
-            "surfaceOffset={:.3f}.",
+            "hitLight={}, debugVisualizer={}, radius={:.3f}, "
+            "dotSurfaceOffset={:.3f}, lightIntensity={:.3f}, "
+            "lightSurfaceOffset={:.3f}.",
             initialLoad ? "loaded" : "reloaded",
             parsed->enabled,
             parsed->dotEnabled,
+            parsed->hitLightEnabled,
             parsed->debugVisualizer,
             parsed->dotRadiusGame,
-            parsed->dotSurfaceOffsetGame);
+            parsed->dotSurfaceOffsetGame,
+            parsed->hitLightIntensity,
+            parsed->hitLightSurfaceOffsetGame);
     }
 
     void EmitterConfig::initialize() noexcept

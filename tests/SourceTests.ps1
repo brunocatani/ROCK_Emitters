@@ -49,6 +49,9 @@ $policy = Read-Source $Root 'src/runtime/MuzzleRayPolicy.cpp'
 $dotPolicy = Read-Source $Root 'src/runtime/LaserDotPolicy.cpp'
 $dotScene = Read-Source $Root 'src/runtime/LaserDotScene.cpp'
 $dotSceneHeader = Read-Source $Root 'src/runtime/LaserDotScene.h'
+$hitLightScene = Read-Source $Root 'src/runtime/LaserHitLightScene.cpp'
+$hitLightSceneHeader = Read-Source $Root 'src/runtime/LaserHitLightScene.h'
+$sceneSupport = Read-Source $Root 'src/runtime/Fo4VrScene.h'
 $config = Read-Source $Root 'src/runtime/EmitterConfig.cpp'
 $configHeader = Read-Source $Root 'src/runtime/EmitterConfig.h'
 $cmake = Read-Source $Root 'CMakeLists.txt'
@@ -76,8 +79,8 @@ Require-Match 'Runtime muzzle query' $runtime `
     'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `
     'Each frame must consume ROCK muzzle origin and direction only when the validity flag is set.'
 Require-Match 'Runtime exact raycast publication' $runtime `
-    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*_laserDot\.show\(dotPose\)[\s\S]*publishDebugOverlayV1' `
-    'The shared production-dot and debug raycast must start from the exact visible muzzle origin.'
+    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*_laserDot\.show\(hitPose\)[\s\S]*_hitLight\.show\([\s\S]*hitPose[\s\S]*publishDebugOverlayV1' `
+    'The dot, hit light, and debug visualizer must share one exact visible-muzzle-origin raycast.'
 if ([regex]::Matches($runtime, 'queryWorldRaycastV1\s*\(').Count -ne 1) {
     $failures.Add('Runtime: the universal test must contain exactly one world-raycast call site.')
 }
@@ -85,17 +88,20 @@ Require-Match 'Runtime fixed storage' $runtime `
     'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}RockProviderDebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
     'The single ray and impact marker must use bounded fixed storage.'
 Require-Match 'Runtime production dot' $runtime `
-    'settings\.dotEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*_laserDot\.show\(dotPose\)' `
+    'hitEffectEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*settings\.dotEnabled[\s\S]*_laserDot\.show\(hitPose\)' `
     'A valid raycast hit and its distance must drive the independently enabled production dot.'
+Require-Match 'Runtime production hit light' $runtime `
+    'hitEffectEnabled\s*=\s*settings\.dotEnabled\s*\|\|\s*settings\.hitLightEnabled[\s\S]*settings\.hitLightEnabled[\s\S]*_hitLight\.show\(\s*hitPose,\s*settings\.hitLightIntensity,\s*settings[\s\S]{0,120}\.hitLightSurfaceOffsetGame' `
+    'The independently enabled point light must reuse the same validated hit pose without another raycast.'
 Require-Match 'Runtime footprint diagnostic' $runtime `
-    'stage=dot-visible[\s\S]*configuredRadius=\{:\.3f\}[\s\S]*renderRadius=\{:\.3f\}[\s\S]*dotPose\.configuredRadiusGame[\s\S]*dotPose\.renderRadiusGame' `
+    'stage=dot-visible[\s\S]*configuredRadius=\{:\.3f\}[\s\S]*renderRadius=\{:\.3f\}[\s\S]*hitPose\.configuredRadiusGame[\s\S]*hitPose\.renderRadiusGame' `
     'The bounded visible-stage diagnostic must report both configured and stabilized radii.'
 Require-Match 'Runtime debug isolation' $runtime `
     'if\s*\(!settings\.debugVisualizer\)\s*\{\s*clearOverlay\(\);\s*return;\s*\}[\s\S]*publishDebugOverlayV1' `
     'The ROCK visualizer must remain available but independent from production rendering.'
 Require-Match 'Runtime scene reset' ($runtime + $runtimeHeader) `
-    '_worldGeneration\s*!=\s*snapshot\.worldGeneration[\s\S]*_laserDot\.reset\(\)[\s\S]*LaserDotScene _laserDot' `
-    'World-generation changes must release the persistent scene object safely.'
+    'void LaserRuntime::resetHitEffects\(\)[\s\S]*_laserDot\.reset\(\)[\s\S]*_hitLight\.reset\(\)[\s\S]*_worldGeneration\s*!=\s*snapshot\.worldGeneration[\s\S]*resetHitEffects\(\)[\s\S]*LaserDotScene _laserDot[\s\S]*LaserHitLightScene _hitLight' `
+    'World-generation changes must release both persistent scene objects and renderer registration.'
 Require-Match 'Runtime bounded stage diagnostics' ($runtime + $runtimeHeader) `
     '_weaponDiagnosticMask\s*=\s*0[\s\S]*logDiagnosticOnce[\s\S]*_weaponDiagnosticMask\s*&\s*stage[\s\S]*_weaponDiagnosticMask\s*\|=\s*stage' `
     'Each weapon generation must log the deepest failed or visible laser stage once without per-frame spam.'
@@ -104,9 +110,11 @@ foreach ($diagnosticStage in @(
         'stage=muzzle-unavailable',
         'stage=ray-invalid',
         'stage=raycast-miss',
-        'stage=dot-pose-invalid',
+        'stage=hit-pose-invalid',
         'stage=dot-scene-rejected',
-        'stage=dot-visible'
+        'stage=dot-visible',
+        'stage=hit-light-scene-rejected',
+        'stage=hit-light-visible'
     )) {
     Require-Match "Runtime diagnostic $diagnosticStage" $runtime `
         ([regex]::Escape($diagnosticStage)) `
@@ -143,13 +151,13 @@ Require-Match 'Dot bounded HDR material' $dotScene `
 Reject-Match 'Dot superseded bloom compensation' ($dotPolicy + $dotScene + $runtime) `
     'kMaximumEmissionScale|emissionScaleFor|pose\.emissionScale|setLaserDotEmissionScale|50\.0f' `
     'Distance-driven HDR amplification must not remain as a hidden or fallback rendering path.'
-Require-Match 'Dot scene attachment' $dotScene `
-    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*desiredWorld\.scale\s*=\s*pose\.renderRadiusGame[\s\S]*worldToParentLocal\(_parent->world,\s*desiredWorld\)[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
+Require-Match 'Dot scene attachment' ($sceneSupport + $dotScene) `
+    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*desiredWorld\.scale\s*=\s*pose\.renderRadiusGame[\s\S]*worldToParentLocal\(\s*_parent->world,\s*desiredWorld\)[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
     'The dot must render in the live world scene and update only its transform and visibility.'
-Require-Match 'Dot FO4VR virtual dispatch' $dotScene `
+Require-Match 'Scene FO4VR virtual dispatch' ($dotScene + $hitLightScene + $sceneSupport) `
     'RelocateVirtual<SetMaterialNeedsUpdate>\(\s*0x2B,\s*0x2E[\s\S]*RelocateVirtual<SetAppCulled>\(\s*0x2D,\s*0x30[\s\S]*RelocateVirtual<UpdateWorldBound>\(\s*0x33,\s*0x36' `
-    'FO4VR scene calls must account for the three NiAVObject vtable entries added before controller updates.'
-Reject-Match 'Dot unsafe direct virtual dispatch' $dotScene `
+    'Both impact effects must share the verified FO4VR NiAVObject virtual dispatch.'
+Reject-Match 'Scene unsafe direct virtual dispatch' ($dotScene + $hitLightScene + $sceneSupport) `
     '->(?:SetMaterialNeedsUpdate|SetAppCulled|UpdateWorldBound)\s*\(' `
     'Direct calls use CommonLibF4VR flat slots and can dispatch into ABI-incompatible FO4VR scene functions.'
 Reject-Match 'Dot null update data' $dotScene `
@@ -162,6 +170,31 @@ Reject-Match 'Dot compositor bypass' ($dotScene + $dotSceneHeader) `
     'IDXGI|ID3D11|OpenVR|Submit\(|publishDebugOverlayV1' `
     'The production dot must use the depth-tested game scene, not a compositor overlay.'
 
+Require-Match 'Hit light audited layout' $hitLightScene `
+    'Fo4VrPointLightLayout[\s\S]*ambient\)\s*==\s*0x160[\s\S]*diffuse\)\s*==\s*0x16C[\s\S]*specular\)\s*==\s*0x178[\s\S]*dimmer\)\s*==\s*0x184[\s\S]*modelBound\)\s*==\s*0x190[\s\S]*constantAttenuation\)\s*==\s*0x1B0[\s\S]*linearAttenuation\)\s*==\s*0x1B4[\s\S]*quadraticAttenuation\)\s*==\s*0x1B8[\s\S]*sizeof\(Fo4VrPointLightLayout\)\s*==\s*0x1D0' `
+    'Production writes must remain bounded to the independently audited FO4VR NiPointLight layout.'
+Require-Match 'Hit light verified bindings' $hitLightScene `
+    'kCreatePointLightRva\s*=\s*0x1C27DB0[\s\S]*kRegisterRendererLightRva\s*=\s*0x27E9C30[\s\S]*kUnregisterRendererLightRva\s*=\s*0x27EA6F0[\s\S]*kSceneGraphSingletonRva\s*=\s*0x6879520[\s\S]*496353[\s\S]*1029787[\s\S]*1158402[\s\S]*1327069[\s\S]*pointLightVtable' `
+    'The native factory, concrete vtable, renderer proxy, and scene graph must fail closed against FO4VR 1.2.72.'
+Require-Match 'Hit light non-shadow registration' $hitLightScene `
+    'NiPointer<RE::NiRefObject>\s+rendererProxy[\s\S]*registerRendererLight\([\s\S]*bindings\.sceneGraph,[\s\S]*light\.get\(\),[\s\S]*true' `
+    'The persistent source light must retain the native basic BSLight renderer proxy.'
+Require-Match 'Hit light persistent lifecycle' ($hitLightScene + $hitLightSceneHeader) `
+    'if\s*\(_light\s*&&\s*_rendererProxy\s*&&\s*_sceneGraph\)[\s\S]*AttachChild\(_light\.get\(\),\s*true\)[\s\S]*setPointLightDimmer\(_light\.get\(\),\s*intensity\)[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*unregisterRendererLight\([\s\S]*DetachChild\(_light\.get\(\)[\s\S]*_rendererProxy\.reset\(\)[\s\S]*_light\.reset\(\)' `
+    'One light must be reused per frame and deterministically unregistered, detached, and released on reset.'
+Require-Match 'Hit light bounded binding diagnostics' $hitLightScene `
+    'failureAlreadyLogged\s*=\s*_factoryFailureLogged[\s\S]*reset\(\)[\s\S]*_factoryFailureLogged\s*=\s*failureAlreadyLogged[\s\S]*if\s*\(!_factoryFailureLogged\)[\s\S]*_factoryFailureLogged\s*=\s*true' `
+    'A failed native binding must log once rather than format an error every frame.'
+Require-Match 'Hit light surface placement' $hitLightScene `
+    'pose\.centerGame\.x\s*\+\s*pose\.normal\.x\s*\*\s*surfaceOffsetGame[\s\S]*pose\.centerGame\.y\s*\+\s*pose\.normal\.y\s*\*\s*surfaceOffsetGame[\s\S]*pose\.centerGame\.z\s*\+\s*pose\.normal\.z\s*\*\s*surfaceOffsetGame' `
+    'The light must remain outside the hit surface so terrain cannot swallow its illumination.'
+Require-Match 'Hit light steady red output' $hitLightScene `
+    'ambient\s*=\s*\{\s*0\.0f,\s*0\.0f,\s*0\.0f\s*\}[\s\S]*diffuse\s*=\s*\{\s*1\.0f,\s*0\.012f,\s*0\.0f\s*\}[\s\S]*constantAttenuation\s*=\s*0\.0f[\s\S]*linearAttenuation\s*=\s*1\.0f[\s\S]*quadraticAttenuation\s*=\s*2\.0f' `
+    'The impact light must use a steady red color and the verified native attenuation defaults.'
+Reject-Match 'Hit light external or shadow dependency' ($hitLightScene + $hitLightSceneHeader) `
+    '\.nif|loadNif|BSShadowFrustumLight|BSShadowParabolicLight|Flicker|flicker' `
+    'The dynamic hit light must not depend on an asset, flicker path, or shadow-light class.'
+
 Require-Match 'Config active path' $config `
     'FOLDERID_Documents[\s\S]*My Games[\s\S]*Fallout4VR[\s\S]*ROCK_Emitters_Config[\s\S]*ROCK_Emitters\.ini' `
     'The plugin must resolve the documented active Fallout 4 VR config path.'
@@ -172,8 +205,11 @@ Require-Match 'Config atomic publication' ($configHeader + $config + $runtime) `
     'std::atomic_uint64_t _settingsRevision[\s\S]*EmitterSettings EmitterConfig::snapshot\(\)[\s\S]*before\s*==\s*after[\s\S]*_config\.snapshot\(\)' `
     'The frame callback must consume one coherent atomically published settings snapshot.'
 Require-Match 'Config key' $config `
-    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*bDotEnabled\s*=\s*true[\s\S]*bDebugVisualizer\s*=\s*false[\s\S]*fDotRadius\s*=\s*0\.55[\s\S]*fDotSurfaceOffset\s*=\s*0\.05[\s\S]*parseBool[\s\S]*parseFloat' `
-    'The global, production-dot, debug, radius, and surface-offset settings must have safe defaults.'
+    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*bDotEnabled\s*=\s*true[\s\S]*bHitLightEnabled\s*=\s*true[\s\S]*bDebugVisualizer\s*=\s*false[\s\S]*fDotRadius\s*=\s*0\.55[\s\S]*fDotSurfaceOffset\s*=\s*0\.05[\s\S]*fHitLightIntensity\s*=\s*2\.0[\s\S]*fHitLightSurfaceOffset\s*=\s*0\.75[\s\S]*parseBool[\s\S]*parseFloat' `
+    'The global, dot, hit-light, debug, intensity, radius, and surface-offset settings must have safe defaults.'
+Require-Match 'Config atomic hit-light publication' ($configHeader + $config) `
+    'std::atomic_bool _hitLightEnabled[\s\S]*std::atomic<float> _hitLightIntensity[\s\S]*_hitLightSurfaceOffsetGame[\s\S]*\.hitLightEnabled\s*=[\s\S]*\.hitLightIntensity\s*=[\s\S]*\.hitLightSurfaceOffsetGame\s*=' `
+    'All live hit-light settings must participate in the coherent atomic snapshot.'
 Require-Match 'Config deploy' $cmake `
     'copy_directory[\s\S]*data/mod' `
     'The custom-fast deployment must include the packaged INI reference.'
