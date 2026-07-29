@@ -9,8 +9,6 @@ namespace rock_emitters::laser_dot_policy
     struct LaserDotPose
     {
         Vec3 centerGame{};
-        Vec3 tangentX{};
-        Vec3 tangentY{};
         Vec3 normal{};
         float configuredRadiusGame{ 0.0f };
         float renderRadiusGame{ 0.0f };

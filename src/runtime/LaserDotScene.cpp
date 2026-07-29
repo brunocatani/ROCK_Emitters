@@ -7,6 +7,7 @@
 #include "RE/Bethesda/BSShaderProperty.h"
 #include "RE/NetImmerse/NiAlphaProperty.h"
 
+#include <limits>
 #include <numbers>
 
 namespace rock_emitters
@@ -21,14 +22,24 @@ namespace rock_emitters
         constexpr std::size_t
             kEffectMaterialBaseColorScaleOffset = 0x74;
         constexpr float kLaserDotEmissionScale = 4.0f;
-        constexpr std::size_t kDiscSegments = 16;
-        constexpr std::size_t kDiscLayerCount = 3;
-        constexpr std::size_t kDiscVertexCount =
-            (1 + kDiscSegments) * kDiscLayerCount;
-        constexpr std::size_t kDiscTriangleCount =
-            kDiscSegments * kDiscLayerCount;
-        constexpr std::size_t kDiscIndexCount =
-            kDiscTriangleCount * 3;
+        constexpr std::size_t kSphereSegments = 16;
+        constexpr std::size_t kSphereStacks = 8;
+        constexpr std::size_t kSphereLayerCount = 3;
+        constexpr std::size_t kSphereVerticesPerLayer =
+            2 + (kSphereStacks - 1) * kSphereSegments;
+        constexpr std::size_t kSphereTrianglesPerLayer =
+            2 * kSphereSegments +
+            (kSphereStacks - 2) * kSphereSegments * 2;
+        constexpr std::size_t kSphereVertexCount =
+            kSphereVerticesPerLayer * kSphereLayerCount;
+        constexpr std::size_t kSphereTriangleCount =
+            kSphereTrianglesPerLayer * kSphereLayerCount;
+        constexpr std::size_t kSphereIndexCount =
+            kSphereTriangleCount * 3;
+
+        static_assert(
+            kSphereVertexCount <=
+            std::numeric_limits<std::uint16_t>::max());
 
         using CreateTriShape = RE::BSTriShape* (*)(
             void*,
@@ -41,44 +52,42 @@ namespace rock_emitters
         using CreateDefaultEffectProperty =
             RE::NiShadeProperty* (*)(void*, bool, bool);
 
-        struct DiscLayer
+        struct SphereLayer
         {
             float radius;
-            RE::NiColorA centerColor;
-            RE::NiColorA edgeColor;
+            RE::NiColorA color;
         };
 
         /*
-         * These overlapping fans intentionally accumulate under additive
-         * blending. With the fixed 4x material scale, the full-radius fan's
-         * 0.15 center alpha remains below HDR white (0.6) and cannot create a
-         * broad bloom cloud. Only the smaller fans exceed white, concentrating
-         * the visible energy into the core.
+         * These concentric shells intentionally accumulate under additive
+         * blending. kTwoSided renders both faces of each closed shell, so the
+         * per-face alpha is half the former planar target: the outer shell
+         * remains below HDR white after the fixed 4x scale, while only the
+         * compact inner shells concentrate enough energy to bloom.
          */
-        constexpr std::array<DiscLayer, kDiscLayerCount> kDiscLayers{
-            DiscLayer{
+        constexpr std::array<SphereLayer, kSphereLayerCount>
+            kSphereLayers{
+            SphereLayer{
                 1.0f,
-                { 1.0f, 0.015f, 0.0f, 0.15f },
-                { 1.0f, 0.0f, 0.0f, 0.0f },
+                { 1.0f, 0.015f, 0.0f, 0.075f },
             },
-            DiscLayer{
+            SphereLayer{
                 0.42f,
-                { 1.0f, 0.16f, 0.02f, 0.55f },
-                { 1.0f, 0.005f, 0.0f, 0.0f },
+                { 1.0f, 0.16f, 0.02f, 0.275f },
             },
-            DiscLayer{
+            SphereLayer{
                 0.14f,
-                { 1.0f, 0.92f, 0.72f, 1.0f },
-                { 1.0f, 0.06f, 0.01f, 0.0f },
+                { 1.0f, 0.92f, 0.72f, 0.5f },
             },
         };
 
-        struct DiscMesh
+        struct SphereMesh
         {
-            std::array<RE::NiPoint3, kDiscVertexCount> positions{};
-            std::array<RE::NiPoint2, kDiscVertexCount> textureCoordinates{};
-            std::array<RE::NiColorA, kDiscVertexCount> colors{};
-            std::array<std::uint16_t, kDiscIndexCount> indices{};
+            std::array<RE::NiPoint3, kSphereVertexCount> positions{};
+            std::array<RE::NiPoint2, kSphereVertexCount>
+                textureCoordinates{};
+            std::array<RE::NiColorA, kSphereVertexCount> colors{};
+            std::array<std::uint16_t, kSphereIndexCount> indices{};
         };
 
         void setMaterialNeedsUpdate(
@@ -132,48 +141,141 @@ namespace rock_emitters
             return true;
         }
 
-        [[nodiscard]] DiscMesh buildDiscMesh() noexcept
+        [[nodiscard]] SphereMesh buildSphereMesh() noexcept
         {
-            DiscMesh mesh{};
+            SphereMesh mesh{};
             std::size_t output = 0;
             for (std::size_t layerIndex = 0;
-                 layerIndex < kDiscLayers.size();
+                 layerIndex < kSphereLayers.size();
                  ++layerIndex) {
-                const auto& layer = kDiscLayers[layerIndex];
-                const std::size_t center =
-                    layerIndex * (1 + kDiscSegments);
-                mesh.positions[center] = { 0.0f, 0.0f, 0.0f };
-                mesh.textureCoordinates[center] = { 0.5f, 0.5f };
-                mesh.colors[center] = layer.centerColor;
+                const auto& layer = kSphereLayers[layerIndex];
+                const std::size_t base =
+                    layerIndex * kSphereVerticesPerLayer;
+                const std::size_t top = base;
+                const std::size_t bottom =
+                    base + kSphereVerticesPerLayer - 1;
+                mesh.positions[top] = {
+                    0.0f,
+                    0.0f,
+                    layer.radius,
+                };
+                mesh.textureCoordinates[top] = { 0.5f, 0.0f };
+                mesh.colors[top] = layer.color;
 
+                for (std::size_t stack = 1;
+                     stack < kSphereStacks;
+                     ++stack) {
+                    const float polar =
+                        std::numbers::pi_v<float> *
+                        static_cast<float>(stack) /
+                        static_cast<float>(kSphereStacks);
+                    const float ringRadius =
+                        std::sin(polar) * layer.radius;
+                    const float z =
+                        std::cos(polar) * layer.radius;
+                    for (std::size_t segment = 0;
+                         segment < kSphereSegments;
+                         ++segment) {
+                        const float azimuth =
+                            2.0f *
+                            std::numbers::pi_v<float> *
+                            static_cast<float>(segment) /
+                            static_cast<float>(
+                                kSphereSegments);
+                        const std::size_t vertex =
+                            base + 1 +
+                            (stack - 1) * kSphereSegments +
+                            segment;
+                        mesh.positions[vertex] = {
+                            std::cos(azimuth) * ringRadius,
+                            std::sin(azimuth) * ringRadius,
+                            z,
+                        };
+                        mesh.textureCoordinates[vertex] = {
+                            static_cast<float>(segment) /
+                                static_cast<float>(
+                                    kSphereSegments),
+                            static_cast<float>(stack) /
+                                static_cast<float>(
+                                    kSphereStacks),
+                        };
+                        mesh.colors[vertex] = layer.color;
+                    }
+                }
+
+                mesh.positions[bottom] = {
+                    0.0f,
+                    0.0f,
+                    -layer.radius,
+                };
+                mesh.textureCoordinates[bottom] = { 0.5f, 1.0f };
+                mesh.colors[bottom] = layer.color;
+
+                const std::size_t firstRing = base + 1;
                 for (std::size_t segment = 0;
-                     segment < kDiscSegments;
+                     segment < kSphereSegments;
                      ++segment) {
-                    const float angle =
-                        2.0f * std::numbers::pi_v<float> *
-                        static_cast<float>(segment) /
-                        static_cast<float>(kDiscSegments);
-                    const float x =
-                        std::cos(angle) * layer.radius;
-                    const float y =
-                        std::sin(angle) * layer.radius;
-                    const std::size_t vertex =
-                        center + 1 + segment;
-                    mesh.positions[vertex] = { x, y, 0.0f };
-                    mesh.textureCoordinates[vertex] = {
-                        x * 0.5f + 0.5f,
-                        y * 0.5f + 0.5f,
-                    };
-                    mesh.colors[vertex] = layer.edgeColor;
-
+                    const std::size_t next =
+                        (segment + 1) % kSphereSegments;
                     mesh.indices[output++] =
-                        static_cast<std::uint16_t>(center);
-                    mesh.indices[output++] =
-                        static_cast<std::uint16_t>(vertex);
+                        static_cast<std::uint16_t>(top);
                     mesh.indices[output++] =
                         static_cast<std::uint16_t>(
-                            center + 1 +
-                            ((segment + 1) % kDiscSegments));
+                            firstRing + segment);
+                    mesh.indices[output++] =
+                        static_cast<std::uint16_t>(
+                            firstRing + next);
+                }
+
+                for (std::size_t stack = 0;
+                     stack < kSphereStacks - 2;
+                     ++stack) {
+                    const std::size_t upper =
+                        firstRing + stack * kSphereSegments;
+                    const std::size_t lower =
+                        upper + kSphereSegments;
+                    for (std::size_t segment = 0;
+                         segment < kSphereSegments;
+                         ++segment) {
+                        const std::size_t next =
+                            (segment + 1) % kSphereSegments;
+                        mesh.indices[output++] =
+                            static_cast<std::uint16_t>(
+                                upper + segment);
+                        mesh.indices[output++] =
+                            static_cast<std::uint16_t>(
+                                lower + segment);
+                        mesh.indices[output++] =
+                            static_cast<std::uint16_t>(
+                                lower + next);
+                        mesh.indices[output++] =
+                            static_cast<std::uint16_t>(
+                                upper + segment);
+                        mesh.indices[output++] =
+                            static_cast<std::uint16_t>(
+                                lower + next);
+                        mesh.indices[output++] =
+                            static_cast<std::uint16_t>(
+                                upper + next);
+                    }
+                }
+
+                const std::size_t lastRing =
+                    firstRing +
+                    (kSphereStacks - 2) * kSphereSegments;
+                for (std::size_t segment = 0;
+                     segment < kSphereSegments;
+                     ++segment) {
+                    const std::size_t next =
+                        (segment + 1) % kSphereSegments;
+                    mesh.indices[output++] =
+                        static_cast<std::uint16_t>(bottom);
+                    mesh.indices[output++] =
+                        static_cast<std::uint16_t>(
+                            lastRing + next);
+                    mesh.indices[output++] =
+                        static_cast<std::uint16_t>(
+                            lastRing + segment);
                 }
             }
             return mesh;
@@ -246,12 +348,14 @@ namespace rock_emitters
             return false;
         }
 
-        auto mesh = buildDiscMesh();
+        auto mesh = buildSphereMesh();
         RE::NiPointer<RE::BSTriShape> shape{
             createTriShape(
                 manager,
-                static_cast<std::uint32_t>(kDiscTriangleCount),
-                static_cast<std::uint32_t>(kDiscVertexCount),
+                static_cast<std::uint32_t>(
+                    kSphereTriangleCount),
+                static_cast<std::uint32_t>(
+                    kSphereVertexCount),
                 mesh.positions.data(),
                 mesh.textureCoordinates.data(),
                 mesh.colors.data(),
@@ -327,18 +431,18 @@ namespace rock_emitters
         auto& runtimeData = shape->GetRuntimeData();
         runtimeData.properties[0] = std::move(alphaProperty);
         runtimeData.properties[1] = std::move(effectProperty);
-        shape->name = RE::BSFixedString("ROCK_LaserDot");
+        shape->name = RE::BSFixedString("ROCK_LaserDotSphere");
         shape->fadeAmount = 1.0f;
         setMaterialNeedsUpdate(shape.get(), true);
         fo4vr_scene::setAppCulled(shape.get(), true);
         _shape = std::move(shape);
         _factoryFailureLogged = false;
         logger::info(
-            "Created persistent stable-footprint 4x laser-dot "
-            "core and halo ({} layers, {} vertices, {} triangles).",
-            kDiscLayerCount,
-            kDiscVertexCount,
-            kDiscTriangleCount);
+            "Created persistent angle-independent 4x laser-dot "
+            "sphere ({} shells, {} vertices, {} triangles).",
+            kSphereLayerCount,
+            kSphereVertexCount,
+            kSphereTriangleCount);
         return true;
     }
 
@@ -386,19 +490,19 @@ namespace rock_emitters
 
         RE::NiTransform desiredWorld{};
         desiredWorld.translate = {
-            pose.centerGame.x,
-            pose.centerGame.y,
-            pose.centerGame.z,
+            pose.centerGame.x +
+                pose.normal.x *
+                    pose.configuredRadiusGame,
+            pose.centerGame.y +
+                pose.normal.y *
+                    pose.configuredRadiusGame,
+            pose.centerGame.z +
+                pose.normal.z *
+                    pose.configuredRadiusGame,
         };
-        desiredWorld.rotate.entry[0][0] = pose.tangentX.x;
-        desiredWorld.rotate.entry[0][1] = pose.tangentX.y;
-        desiredWorld.rotate.entry[0][2] = pose.tangentX.z;
-        desiredWorld.rotate.entry[1][0] = pose.tangentY.x;
-        desiredWorld.rotate.entry[1][1] = pose.tangentY.y;
-        desiredWorld.rotate.entry[1][2] = pose.tangentY.z;
-        desiredWorld.rotate.entry[2][0] = pose.normal.x;
-        desiredWorld.rotate.entry[2][1] = pose.normal.y;
-        desiredWorld.rotate.entry[2][2] = pose.normal.z;
+        desiredWorld.rotate.entry[0][0] = 1.0f;
+        desiredWorld.rotate.entry[1][1] = 1.0f;
+        desiredWorld.rotate.entry[2][2] = 1.0f;
         desiredWorld.scale = pose.renderRadiusGame;
         if (!fo4vr_scene::finiteTransform(desiredWorld) ||
             !_parent ||

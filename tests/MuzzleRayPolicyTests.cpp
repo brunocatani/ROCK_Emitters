@@ -103,7 +103,7 @@ int main()
             0.55f,
             0.05f,
             dotPose),
-        "A finite hit must build a surface-aligned laser-dot pose.",
+        "A finite hit must build a validated laser-hit marker pose.",
         ok);
     expect(
         near(dotPose.centerGame.x, 10.0f) &&
@@ -113,20 +113,13 @@ int main()
             near(dotPose.renderRadiusGame, 0.55f),
         "The dot must retain its configured world radius at close range.",
         ok);
-    const auto dotProduct =
-        [](const Vec3& left, const Vec3& right) noexcept {
-            return left.x * right.x +
-                   left.y * right.y +
-                   left.z * right.z;
-        };
     expect(
-        near(dotProduct(dotPose.tangentX, dotPose.tangentX), 1.0f) &&
-            near(dotProduct(dotPose.tangentY, dotPose.tangentY), 1.0f) &&
-            near(dotProduct(dotPose.normal, dotPose.normal), 1.0f) &&
-            near(dotProduct(dotPose.tangentX, dotPose.tangentY), 0.0f) &&
-            near(dotProduct(dotPose.tangentX, dotPose.normal), 0.0f) &&
-            near(dotProduct(dotPose.tangentY, dotPose.normal), 0.0f),
-        "The dot basis must be finite and orthonormal.",
+        near(
+            dotPose.normal.x * dotPose.normal.x +
+                dotPose.normal.y * dotPose.normal.y +
+                dotPose.normal.z * dotPose.normal.z,
+            1.0f),
+        "The hit normal must remain finite and normalized.",
         ok);
 
     expect(

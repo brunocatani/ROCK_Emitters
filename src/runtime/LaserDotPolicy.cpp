@@ -25,17 +25,6 @@ namespace rock_emitters::laser_dot_policy
                    left.z * right.z;
         }
 
-        [[nodiscard]] Vec3 cross(
-            const Vec3& left,
-            const Vec3& right) noexcept
-        {
-            return {
-                left.y * right.z - left.z * right.y,
-                left.z * right.x - left.x * right.z,
-                left.x * right.y - left.y * right.x,
-            };
-        }
-
         [[nodiscard]] bool normalize(
             const Vec3& value,
             Vec3& out) noexcept
@@ -65,10 +54,10 @@ namespace rock_emitters::laser_dot_policy
             /*
              * Below three hundred game units the INI radius remains the
              * literal world-space radius. Beyond that point, linear
-             * distance scaling prevents the projected disc from collapsing
-             * into unstable subpixel coverage. Unlike HDR amplification,
-             * this preserves a small angular footprint without feeding a
-             * large halo into the bloom pass.
+             * distance scaling prevents the projected marker from collapsing
+             * into unstable subpixel coverage. Unlike HDR amplification, this
+             * preserves a small angular footprint without feeding a large
+             * halo into the bloom pass.
              */
             const float distanceScale = std::max(
                 1.0f,
@@ -119,19 +108,6 @@ namespace rock_emitters::laser_dot_policy
             };
         }
 
-        const Vec3 reference =
-            std::abs(normal.z) < 0.9f ?
-                Vec3{ 0.0f, 0.0f, 1.0f } :
-                Vec3{ 0.0f, 1.0f, 0.0f };
-        Vec3 tangentX{};
-        if (!normalize(cross(reference, normal), tangentX)) {
-            return false;
-        }
-        Vec3 tangentY{};
-        if (!normalize(cross(normal, tangentX), tangentY)) {
-            return false;
-        }
-
         const Vec3 center{
             hitPointGame.x + normal.x * surfaceOffsetGame,
             hitPointGame.y + normal.y * surfaceOffsetGame,
@@ -150,8 +126,6 @@ namespace rock_emitters::laser_dot_policy
 
         outPose = {
             .centerGame = center,
-            .tangentX = tangentX,
-            .tangentY = tangentY,
             .normal = normal,
             .configuredRadiusGame = radiusGame,
             .renderRadiusGame = renderRadiusGame,

@@ -47,6 +47,7 @@ $runtime = Read-Source $Root 'src/runtime/LaserRuntime.cpp'
 $runtimeHeader = Read-Source $Root 'src/runtime/LaserRuntime.h'
 $policy = Read-Source $Root 'src/runtime/MuzzleRayPolicy.cpp'
 $dotPolicy = Read-Source $Root 'src/runtime/LaserDotPolicy.cpp'
+$dotPolicyHeader = Read-Source $Root 'src/runtime/LaserDotPolicy.h'
 $dotScene = Read-Source $Root 'src/runtime/LaserDotScene.cpp'
 $dotSceneHeader = Read-Source $Root 'src/runtime/LaserDotScene.h'
 $hitLightScene = Read-Source $Root 'src/runtime/LaserHitLightScene.cpp'
@@ -131,8 +132,11 @@ Reject-Match 'Runtime physics ownership' $runtime `
     'The addon must never dereference ROCK legacy physics witnesses.'
 
 Require-Match 'Dot procedural geometry' ($dotScene + $dotSceneHeader) `
-    'kDiscSegments\s*=\s*16[\s\S]*kDiscLayerCount\s*=\s*3[\s\S]*BSTriShape[\s\S]*CreateTriShape[\s\S]*createTriShape\([\s\S]*NiAlphaProperty' `
-    'The production marker must be a bounded three-layer procedural scene mesh.'
+    'kSphereSegments\s*=\s*16[\s\S]*kSphereStacks\s*=\s*8[\s\S]*kSphereLayerCount\s*=\s*3[\s\S]*using CreateTriShape[\s\S]*buildSphereMesh\(\)[\s\S]*NiPointer<RE::BSTriShape>[\s\S]*createTriShape\([\s\S]*NiAlphaProperty' `
+    'The production marker must be a bounded three-shell procedural sphere.'
+Reject-Match 'Dot superseded planar geometry' ($dotScene + $dotPolicy + $dotPolicyHeader) `
+    'kDisc|DiscMesh|DiscLayer|buildDiscMesh|tangentX|tangentY' `
+    'The surface-aligned planar marker and its obsolete tangent basis must not remain as a fallback.'
 Require-Match 'Dot verified factories' $dotScene `
     'kCreateTriShapeSlot\s*=\s*2[\s\S]*kCreateDefaultEffectPropertySlot\s*=\s*42[\s\S]*kCreateTriShapeRva\s*=\s*0x29389E0[\s\S]*kCreateDefaultEffectPropertyRva\s*=\s*0x2939800[\s\S]*REL::ID\(583240\)[\s\S]*REL::ID\(187043\)' `
     'FO4VR scene factories must fail closed against the verified 1.2.72 vtable and function addresses.'
@@ -140,8 +144,8 @@ Require-Match 'Dot scene shader ownership' $dotScene `
     'NiPointer<RE::NiShadeProperty>\s+effectProperty[\s\S]*kVertexAlpha[\s\S]*kVertexColors[\s\S]*kOwnEmit[\s\S]*kNoFade[\s\S]*kTwoSided[\s\S]*kZBufferTest[\s\S]*flags\.reset\([\s\S]*kZBufferWrite[\s\S]*properties\[0\]\s*=\s*std::move\(alphaProperty\)[\s\S]*properties\[1\]\s*=\s*std::move\(effectProperty\)' `
     'The shape must retain smart-pointer-owned shader state, depth-test against the world, and avoid translucent depth writes.'
 Require-Match 'Dot additive intensity' $dotScene `
-    'kDiscLayers[\s\S]*1\.0f[\s\S]*0\.15f[\s\S]*0\.42f[\s\S]*0\.55f[\s\S]*0\.14f[\s\S]*SetSrcBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kSrcAlpha\)[\s\S]*SetDestBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kOne\)' `
-    'The visible marker must keep its broad additive halo below HDR white while concentrating energy into the core.'
+    'kSphereLayers[\s\S]*1\.0f[\s\S]*0\.075f[\s\S]*0\.42f[\s\S]*0\.275f[\s\S]*0\.14f[\s\S]*0\.5f[\s\S]*SetSrcBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kSrcAlpha\)[\s\S]*SetDestBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kOne\)' `
+    'The two-sided sphere must keep its broad additive shell below HDR white while concentrating energy into the core.'
 Require-Match 'Dot stable angular footprint' $dotPolicy `
     'kStableFootprintDistanceGame\s*=\s*300\.0f[\s\S]*renderRadiusFor\([\s\S]*std::max\(\s*1\.0f,\s*hitDistanceGame\s*/\s*kStableFootprintDistanceGame[\s\S]*\.configuredRadiusGame\s*=\s*radiusGame[\s\S]*\.renderRadiusGame\s*=\s*renderRadiusGame' `
     'The far dot must replace subpixel collapse with a small distance-stabilized geometry footprint.'
@@ -152,8 +156,8 @@ Reject-Match 'Dot superseded bloom compensation' ($dotPolicy + $dotScene + $runt
     'kMaximumEmissionScale|emissionScaleFor|pose\.emissionScale|setLaserDotEmissionScale|50\.0f' `
     'Distance-driven HDR amplification must not remain as a hidden or fallback rendering path.'
 Require-Match 'Dot scene attachment' ($sceneSupport + $dotScene) `
-    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*desiredWorld\.scale\s*=\s*pose\.renderRadiusGame[\s\S]*worldToParentLocal\(\s*_parent->world,\s*desiredWorld\)[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
-    'The dot must render in the live world scene and update only its transform and visibility.'
+    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*pose\.centerGame\.x\s*\+\s*pose\.normal\.x\s*\*\s*pose\.configuredRadiusGame[\s\S]*desiredWorld\.rotate\.entry\[0\]\[0\]\s*=\s*1\.0f[\s\S]*desiredWorld\.scale\s*=\s*pose\.renderRadiusGame[\s\S]*worldToParentLocal\(\s*_parent->world,\s*desiredWorld\)[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
+    'The spherical dot must sit one configured radius above the surface, remain rotation-independent, and update only its transform and visibility.'
 Require-Match 'Scene FO4VR virtual dispatch' ($dotScene + $hitLightScene + $sceneSupport) `
     'RelocateVirtual<SetMaterialNeedsUpdate>\(\s*0x2B,\s*0x2E[\s\S]*RelocateVirtual<SetAppCulled>\(\s*0x2D,\s*0x30[\s\S]*RelocateVirtual<UpdateWorldBound>\(\s*0x33,\s*0x36' `
     'Both impact effects must share the verified FO4VR NiAVObject virtual dispatch.'
