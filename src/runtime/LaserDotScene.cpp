@@ -7,6 +7,7 @@
 #include "RE/Bethesda/BSShaderProperty.h"
 #include "RE/NetImmerse/NiAlphaProperty.h"
 
+#include <cmath>
 #include <limits>
 #include <numbers>
 
@@ -21,7 +22,6 @@ namespace rock_emitters
             kCreateDefaultEffectPropertyRva = 0x2939800;
         constexpr std::size_t
             kEffectMaterialBaseColorScaleOffset = 0x74;
-        constexpr float kLaserDotEmissionScale = 4.0f;
         constexpr std::size_t kSphereSegments = 16;
         constexpr std::size_t kSphereStacks = 8;
         constexpr std::size_t kSphereLayerCount = 3;
@@ -62,8 +62,8 @@ namespace rock_emitters
          * These concentric shells intentionally accumulate under additive
          * blending. kTwoSided renders both faces of each closed shell, so the
          * per-face alpha is half the former planar target: the outer shell
-         * remains below HDR white after the fixed 4x scale, while only the
-         * compact inner shells concentrate enough energy to bloom.
+         * remains compact at the default configured scale, while only the
+         * inner shells concentrate enough energy to bloom.
          */
         constexpr std::array<SphereLayer, kSphereLayerCount>
             kSphereLayers{
@@ -103,8 +103,31 @@ namespace rock_emitters
                 needsUpdate);
         }
 
+        [[nodiscard]] bool writeLaserDotEmissionScale(
+            RE::BSShaderProperty* shaderProperty,
+            const float emissionScale) noexcept
+        {
+            if (!shaderProperty ||
+                !shaderProperty->material ||
+                !std::isfinite(emissionScale) ||
+                emissionScale < 1.0f ||
+                emissionScale > 16.0f) {
+                return false;
+            }
+            auto* materialBytes =
+                reinterpret_cast<std::uint8_t*>(
+                    shaderProperty->material);
+            std::memcpy(
+                materialBytes +
+                    kEffectMaterialBaseColorScaleOffset,
+                std::addressof(emissionScale),
+                sizeof(emissionScale));
+            return true;
+        }
+
         [[nodiscard]] bool configureLaserDotMaterial(
-            RE::BSShaderProperty* shaderProperty) noexcept
+            RE::BSShaderProperty* shaderProperty,
+            const float emissionScale) noexcept
         {
             if (!shaderProperty ||
                 !shaderProperty->material) {
@@ -120,8 +143,8 @@ namespace rock_emitters
              *   unique-clone path at 0x142874767.
              *
              * The factory installs a shared default material. Clone it before
-             * setting the bounded fixed scale so no unrelated effect geometry
-             * can inherit ROCK's laser-dot intensity.
+             * setting the validated configured scale so no unrelated effect
+             * geometry can inherit ROCK's laser-dot intensity.
              */
             auto* sharedMaterial = shaderProperty->material;
             shaderProperty->SetMaterial(sharedMaterial, true);
@@ -131,14 +154,9 @@ namespace rock_emitters
                 return false;
             }
 
-            auto* materialBytes =
-                reinterpret_cast<std::uint8_t*>(uniqueMaterial);
-            std::memcpy(
-                materialBytes +
-                    kEffectMaterialBaseColorScaleOffset,
-                std::addressof(kLaserDotEmissionScale),
-                sizeof(kLaserDotEmissionScale));
-            return true;
+            return writeLaserDotEmissionScale(
+                shaderProperty,
+                emissionScale);
         }
 
         [[nodiscard]] SphereMesh buildSphereMesh() noexcept
@@ -325,7 +343,8 @@ namespace rock_emitters
 
     }
 
-    bool LaserDotScene::ensureShape() noexcept
+    bool LaserDotScene::ensureShape(
+        const float emissionScale) noexcept
     {
         if (_shape) {
             return true;
@@ -401,7 +420,9 @@ namespace rock_emitters
         shaderProperty->flags.reset(
             RE::BSShaderProperty::EShaderPropertyFlag::
                 kZBufferWrite);
-        if (!configureLaserDotMaterial(shaderProperty)) {
+        if (!configureLaserDotMaterial(
+                shaderProperty,
+                emissionScale)) {
             if (!_factoryFailureLogged) {
                 logger::error(
                     "FO4VR rejected the unique laser-dot "
@@ -436,13 +457,51 @@ namespace rock_emitters
         setMaterialNeedsUpdate(shape.get(), true);
         fo4vr_scene::setAppCulled(shape.get(), true);
         _shape = std::move(shape);
+        _emissionScale = emissionScale;
         _factoryFailureLogged = false;
         logger::info(
-            "Created persistent angle-independent 4x laser-dot "
-            "sphere ({} shells, {} vertices, {} triangles).",
+            "Created persistent angle-independent laser-dot sphere "
+            "at {:.3f}x emission ({} shells, {} vertices, {} "
+            "triangles).",
+            _emissionScale,
             kSphereLayerCount,
             kSphereVertexCount,
             kSphereTriangleCount);
+        return true;
+    }
+
+    bool LaserDotScene::updateMaterialEmissionScale(
+        const float emissionScale) noexcept
+    {
+        if (!_shape ||
+            !std::isfinite(emissionScale) ||
+            emissionScale < 1.0f ||
+            emissionScale > 16.0f) {
+            return false;
+        }
+        if (_emissionScale == emissionScale) {
+            return true;
+        }
+
+        auto& runtimeData = _shape->GetRuntimeData();
+        auto* shaderProperty =
+            static_cast<RE::BSShaderProperty*>(
+                runtimeData.properties[1].get());
+        if (!writeLaserDotEmissionScale(
+                shaderProperty,
+                emissionScale)) {
+            if (!_factoryFailureLogged) {
+                logger::error(
+                    "FO4VR rejected the live laser-dot emission "
+                    "scale update.");
+                _factoryFailureLogged = true;
+            }
+            return false;
+        }
+
+        _emissionScale = emissionScale;
+        setMaterialNeedsUpdate(_shape.get(), true);
+        _factoryFailureLogged = false;
         return true;
     }
 
@@ -480,9 +539,11 @@ namespace rock_emitters
     }
 
     bool LaserDotScene::show(
-        const laser_dot_policy::LaserDotPose& pose) noexcept
+        const laser_dot_policy::LaserDotPose& pose,
+        const float emissionScale) noexcept
     {
-        if (!ensureShape() ||
+        if (!ensureShape(emissionScale) ||
+            !updateMaterialEmissionScale(emissionScale) ||
             !ensureAttached()) {
             hide();
             return false;
@@ -552,6 +613,7 @@ namespace rock_emitters
         }
         _parent.reset();
         _shape.reset();
+        _emissionScale = 0.0f;
         _factoryFailureLogged = false;
     }
 }

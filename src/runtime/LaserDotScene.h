@@ -12,16 +12,20 @@ namespace rock_emitters
     {
     public:
         [[nodiscard]] bool show(
-            const laser_dot_policy::LaserDotPose& pose) noexcept;
+            const laser_dot_policy::LaserDotPose& pose,
+            float emissionScale) noexcept;
         void hide() noexcept;
         void reset() noexcept;
 
     private:
-        [[nodiscard]] bool ensureShape() noexcept;
+        [[nodiscard]] bool ensureShape(float emissionScale) noexcept;
+        [[nodiscard]] bool updateMaterialEmissionScale(
+            float emissionScale) noexcept;
         [[nodiscard]] bool ensureAttached() noexcept;
 
         RE::NiPointer<RE::BSTriShape> _shape;
         RE::NiPointer<RE::NiNode> _parent;
+        float _emissionScale{ 0.0f };
         bool _factoryFailureLogged{ false };
     };
 }

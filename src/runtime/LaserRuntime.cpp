@@ -562,19 +562,23 @@ namespace rock_emitters
             } else {
                 if (!settings.dotEnabled) {
                     _laserDot.hide();
-                } else if (!_laserDot.show(hitPose)) {
+                } else if (!_laserDot.show(
+                               hitPose,
+                               settings.dotEmissionScale)) {
                     if (logDiagnosticOnce(
                             kDiagnosticDotSceneRejected)) {
                         logger::warn(
                             "Laser trace stage=dot-scene-rejected "
                             "center=({:.3f},{:.3f},{:.3f}) "
                             "configuredRadius={:.3f} "
-                            "renderRadius={:.3f}.",
+                            "renderRadius={:.3f} "
+                            "emissionScale={:.3f}.",
                             hitPose.centerGame.x,
                             hitPose.centerGame.y,
                             hitPose.centerGame.z,
                             hitPose.configuredRadiusGame,
-                            hitPose.renderRadiusGame);
+                            hitPose.renderRadiusGame,
+                            settings.dotEmissionScale);
                     }
                     _laserDot.hide();
                 } else if (logDiagnosticOnce(
@@ -583,14 +587,15 @@ namespace rock_emitters
                         "Laser trace stage=dot-visible "
                         "hitDistance={:.3f} hit=({:.3f},{:.3f},"
                         "{:.3f}) normalValid={} configuredRadius={:.3f} "
-                        "renderRadius={:.3f}.",
+                        "renderRadius={:.3f} emissionScale={:.3f}.",
                         raycast.hitDistanceGame,
                         raycast.hitPointGame.x,
                         raycast.hitPointGame.y,
                         raycast.hitPointGame.z,
                         normalValid,
                         hitPose.configuredRadiusGame,
-                        hitPose.renderRadiusGame);
+                        hitPose.renderRadiusGame,
+                        settings.dotEmissionScale);
                 }
 
                 if (!settings.hitLightEnabled) {

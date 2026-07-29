@@ -23,6 +23,7 @@ namespace rock_emitters
             "bHitLightEnabled = true\n"
             "bDebugVisualizer = false\n"
             "fDotRadius = 0.55\n"
+            "fDotEmissionScale = 8.0\n"
             "fDotSurfaceOffset = 0.05\n"
             "fHitLightIntensity = 2.0\n"
             "fHitLightSurfaceOffset = 0.75\n";
@@ -155,6 +156,7 @@ namespace rock_emitters
             bool hitLightEnabledSeen = false;
             bool debugVisualizerSeen = false;
             bool dotRadiusSeen = false;
+            bool dotEmissionScaleSeen = false;
             bool dotSurfaceOffsetSeen = false;
             bool hitLightIntensitySeen = false;
             bool hitLightSurfaceOffsetSeen = false;
@@ -280,6 +282,26 @@ namespace rock_emitters
                     dotRadiusSeen = true;
                 } else if (equalsIgnoreCase(
                                key,
+                               "fDotEmissionScale")) {
+                    if (dotEmissionScaleSeen) {
+                        error =
+                            "duplicate [Main] "
+                            "fDotEmissionScale entry";
+                        return std::nullopt;
+                    }
+                    if (!parseFloat(
+                            value,
+                            settings.dotEmissionScale) ||
+                        settings.dotEmissionScale < 1.0f ||
+                        settings.dotEmissionScale > 16.0f) {
+                        error =
+                            "[Main] fDotEmissionScale must be "
+                            "finite and within [1.0, 16.0]";
+                        return std::nullopt;
+                    }
+                    dotEmissionScaleSeen = true;
+                } else if (equalsIgnoreCase(
+                               key,
                                "fDotSurfaceOffset")) {
                     if (dotSurfaceOffsetSeen) {
                         error =
@@ -384,6 +406,9 @@ namespace rock_emitters
                         std::memory_order_relaxed),
                 .dotRadiusGame =
                     _dotRadiusGame.load(std::memory_order_relaxed),
+                .dotEmissionScale =
+                    _dotEmissionScale.load(
+                        std::memory_order_relaxed),
                 .dotSurfaceOffsetGame =
                     _dotSurfaceOffsetGame.load(
                         std::memory_order_relaxed),
@@ -418,6 +443,9 @@ namespace rock_emitters
             std::memory_order_relaxed);
         _dotRadiusGame.store(
             settings.dotRadiusGame,
+            std::memory_order_relaxed);
+        _dotEmissionScale.store(
+            settings.dotEmissionScale,
             std::memory_order_relaxed);
         _dotSurfaceOffsetGame.store(
             settings.dotSurfaceOffsetGame,
@@ -478,14 +506,15 @@ namespace rock_emitters
         logger::info(
             "ROCK Emitters config {}: enabled={}, dot={}, "
             "hitLight={}, debugVisualizer={}, radius={:.3f}, "
-            "dotSurfaceOffset={:.3f}, lightIntensity={:.3f}, "
-            "lightSurfaceOffset={:.3f}.",
+            "dotEmissionScale={:.3f}, dotSurfaceOffset={:.3f}, "
+            "lightIntensity={:.3f}, lightSurfaceOffset={:.3f}.",
             initialLoad ? "loaded" : "reloaded",
             parsed->enabled,
             parsed->dotEnabled,
             parsed->hitLightEnabled,
             parsed->debugVisualizer,
             parsed->dotRadiusGame,
+            parsed->dotEmissionScale,
             parsed->dotSurfaceOffsetGame,
             parsed->hitLightIntensity,
             parsed->hitLightSurfaceOffsetGame);
