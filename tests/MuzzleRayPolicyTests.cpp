@@ -92,6 +92,61 @@ int main()
 
     using rock_emitters::laser_dot_policy::LaserDotPose;
     using rock_emitters::laser_dot_policy::buildLaserDotPose;
+    using rock_emitters::laser_dot_policy::
+        resolveDistanceEmissionScale;
+
+    float emissionScale = 0.0f;
+    expect(
+        resolveDistanceEmissionScale(
+            150.0f,
+            8.0f,
+            16.0f,
+            emissionScale) &&
+            near(emissionScale, 16.0f),
+        "The close dot must receive the configured near emission.",
+        ok);
+    expect(
+        resolveDistanceEmissionScale(
+            400.0f,
+            8.0f,
+            16.0f,
+            emissionScale) &&
+            near(emissionScale, 14.0f),
+        "The medium dot must retain most of the bounded near boost.",
+        ok);
+    expect(
+        resolveDistanceEmissionScale(
+            650.0f,
+            8.0f,
+            16.0f,
+            emissionScale) &&
+            near(emissionScale, 8.0f) &&
+            resolveDistanceEmissionScale(
+                1000.0f,
+                8.0f,
+                16.0f,
+                emissionScale) &&
+            near(emissionScale, 8.0f),
+        "The long-range dot must retain the existing emission exactly.",
+        ok);
+    expect(
+        !resolveDistanceEmissionScale(
+            -1.0f,
+            8.0f,
+            16.0f,
+            emissionScale) &&
+            !resolveDistanceEmissionScale(
+                200.0f,
+                12.0f,
+                8.0f,
+                emissionScale) &&
+            !resolveDistanceEmissionScale(
+                200.0f,
+                8.0f,
+                17.0f,
+                emissionScale),
+        "Invalid distance or emission bounds must fail closed.",
+        ok);
 
     LaserDotPose dotPose{};
     expect(

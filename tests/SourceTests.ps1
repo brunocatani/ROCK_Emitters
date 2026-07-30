@@ -80,7 +80,7 @@ Require-Match 'Runtime muzzle query' $runtime `
     'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `
     'Each frame must consume ROCK muzzle origin and direction only when the validity flag is set.'
 Require-Match 'Runtime exact raycast publication' $runtime `
-    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*_laserDot\.show\(\s*hitPose,\s*settings\.dotEmissionScale\s*\)[\s\S]*_hitLight\.show\([\s\S]*hitPose[\s\S]*publishDebugOverlayV1' `
+    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*resolveDistanceEmissionScale\([\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*\)[\s\S]*_hitLight\.show\([\s\S]*hitPose[\s\S]*publishDebugOverlayV1' `
     'The dot, hit light, and debug visualizer must share one exact visible-muzzle-origin raycast.'
 if ([regex]::Matches($runtime, 'queryWorldRaycastV1\s*\(').Count -ne 1) {
     $failures.Add('Runtime: the universal test must contain exactly one world-raycast call site.')
@@ -89,14 +89,14 @@ Require-Match 'Runtime fixed storage' $runtime `
     'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}RockProviderDebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
     'The single ray and impact marker must use bounded fixed storage.'
 Require-Match 'Runtime production dot' $runtime `
-    'hitEffectEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*settings\.dotEnabled[\s\S]*_laserDot\.show\(\s*hitPose,\s*settings\.dotEmissionScale\s*\)' `
-    'A valid raycast hit and its distance must drive the independently enabled production dot.'
+    'hitEffectEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*settings\.dotEnabled[\s\S]*resolveDistanceEmissionScale\(\s*raycast\.hitDistanceGame,\s*settings\.dotEmissionScale,\s*settings\.dotNearEmissionScale,\s*effectiveEmissionScale\)[\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*\)' `
+    'A valid raycast hit and distance must drive the bounded range-aware production dot.'
 Require-Match 'Runtime production hit light' $runtime `
     'hitEffectEnabled\s*=\s*settings\.dotEnabled\s*\|\|\s*settings\.hitLightEnabled[\s\S]*settings\.hitLightEnabled[\s\S]*_hitLight\.show\(\s*hitPose,\s*settings\.hitLightIntensity,\s*settings[\s\S]{0,120}\.hitLightSurfaceOffsetGame' `
     'The independently enabled point light must reuse the same validated hit pose without another raycast.'
 Require-Match 'Runtime footprint diagnostic' $runtime `
-    'stage=dot-visible[\s\S]*configuredRadius=\{:\.3f\}[\s\S]*renderRadius=\{:\.3f\}[\s\S]*emissionScale=\{:\.3f\}[\s\S]*hitPose\.configuredRadiusGame[\s\S]*hitPose\.renderRadiusGame[\s\S]*settings\.dotEmissionScale' `
-    'The bounded visible-stage diagnostic must report both radii and the live emission scale.'
+    'stage=dot-visible[\s\S]*configuredRadius=\{:\.3f\}[\s\S]*renderRadius=\{:\.3f\}[\s\S]*farEmission=\{:\.3f\}[\s\S]*nearEmission=\{:\.3f\}[\s\S]*effectiveEmission=\{:\.3f\}[\s\S]*hitPose\.configuredRadiusGame[\s\S]*hitPose\.renderRadiusGame[\s\S]*settings\.dotEmissionScale[\s\S]*settings\.dotNearEmissionScale[\s\S]*effectiveEmissionScale' `
+    'The bounded visible-stage diagnostic must report both radii and all distance-emission inputs.'
 Require-Match 'Runtime debug isolation' $runtime `
     'if\s*\(!settings\.debugVisualizer\)\s*\{\s*clearOverlay\(\);\s*return;\s*\}[\s\S]*publishDebugOverlayV1' `
     'The ROCK visualizer must remain available but independent from production rendering.'
@@ -149,12 +149,18 @@ Require-Match 'Dot additive intensity' $dotScene `
 Require-Match 'Dot stable angular footprint' $dotPolicy `
     'kStableFootprintDistanceGame\s*=\s*300\.0f[\s\S]*renderRadiusFor\([\s\S]*std::max\(\s*1\.0f,\s*hitDistanceGame\s*/\s*kStableFootprintDistanceGame[\s\S]*\.configuredRadiusGame\s*=\s*radiusGame[\s\S]*\.renderRadiusGame\s*=\s*renderRadiusGame' `
     'The far dot must replace subpixel collapse with a small distance-stabilized geometry footprint.'
+Require-Match 'Dot bounded near emission curve' ($dotPolicy + $dotPolicyHeader) `
+    'kNearEmissionDistanceGame\s*=\s*150\.0f[\s\S]*kFarEmissionDistanceGame\s*=\s*650\.0f[\s\S]*kMaximumEmissionScale\s*=\s*16\.0f[\s\S]*resolveDistanceEmissionScale\([\s\S]*nearEmissionScale\s*<\s*farEmissionScale[\s\S]*distanceProgress\s*\*\s*distanceProgress[\s\S]*nearEmissionScale\s*\+\s*\(farEmissionScale\s*-\s*nearEmissionScale\)\s*\*\s*farWeight' `
+    'Close and medium range may add only a bounded boost that returns exactly to the configured far emission by 650 units.'
 Require-Match 'Dot bounded HDR material' $dotScene `
-    'kEffectMaterialBaseColorScaleOffset\s*=\s*0x74[\s\S]*writeLaserDotEmissionScale\([\s\S]*emissionScale\s*<\s*1\.0f[\s\S]*emissionScale\s*>\s*16\.0f[\s\S]*std::memcpy\([\s\S]*kEffectMaterialBaseColorScaleOffset[\s\S]*SetMaterial\(sharedMaterial,\s*true\)[\s\S]*uniqueMaterial\s*==\s*sharedMaterial[\s\S]*updateMaterialEmissionScale\([\s\S]*setMaterialNeedsUpdate\(_shape\.get\(\),\s*true\)' `
-    'The marker must uniquely own and live-update one bounded FO4VR effect-material RGB scale.'
+    'kEffectMaterialBaseColorScaleOffset\s*=\s*0x74[\s\S]*writeLaserDotEmissionScale\([\s\S]*emissionScale\s*<\s*1\.0f[\s\S]*emissionScale\s*>\s*16\.0f[\s\S]*std::memcpy\([\s\S]*kEffectMaterialBaseColorScaleOffset[\s\S]*SetMaterial\(sharedMaterial,\s*true\)[\s\S]*uniqueMaterial\s*==\s*sharedMaterial[\s\S]*setMaterialNeedsUpdate\(shape\.get\(\),\s*true\)[\s\S]*updateMaterialEmissionScale\([\s\S]*0x1428CF0E1[\s\S]*_emissionScale\s*=\s*emissionScale' `
+    'The marker must uniquely own one bounded RGB scale, dirty it once at creation, and update only the per-draw scalar afterward.'
+Reject-Match 'Dot per-frame material rebuild' $dotScene `
+    'updateMaterialEmissionScale\([\s\S]{0,2200}setMaterialNeedsUpdate\(' `
+    'Distance emission updates must not force a renderer material rebuild in the frame callback.'
 Reject-Match 'Dot superseded bloom compensation' ($dotPolicy + $dotScene + $runtime) `
-    'kMaximumEmissionScale|emissionScaleFor|pose\.emissionScale|setLaserDotEmissionScale|50\.0f' `
-    'Distance-driven HDR amplification must not remain as a hidden or fallback rendering path.'
+    'pose\.emissionScale|setLaserDotEmissionScale|(?<!\d)50\.0f' `
+    'The former unbounded long-range HDR amplification must not remain as a hidden or fallback rendering path.'
 Require-Match 'Dot scene attachment' ($sceneSupport + $dotScene) `
     'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*pose\.centerGame\.x\s*\+\s*pose\.normal\.x\s*\*\s*pose\.configuredRadiusGame[\s\S]*desiredWorld\.rotate\.entry\[0\]\[0\]\s*=\s*1\.0f[\s\S]*desiredWorld\.scale\s*=\s*pose\.renderRadiusGame[\s\S]*worldToParentLocal\(\s*_parent->world,\s*desiredWorld\)[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
     'The spherical dot must sit one configured radius above the surface, remain rotation-independent, and update only its transform and visibility.'
@@ -209,11 +215,11 @@ Require-Match 'Config atomic publication' ($configHeader + $config + $runtime) `
     'std::atomic_uint64_t _settingsRevision[\s\S]*EmitterSettings EmitterConfig::snapshot\(\)[\s\S]*before\s*==\s*after[\s\S]*_config\.snapshot\(\)' `
     'The frame callback must consume one coherent atomically published settings snapshot.'
 Require-Match 'Config key' $config `
-    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*bDotEnabled\s*=\s*true[\s\S]*bHitLightEnabled\s*=\s*true[\s\S]*bDebugVisualizer\s*=\s*false[\s\S]*fDotRadius\s*=\s*0\.55[\s\S]*fDotEmissionScale\s*=\s*8\.0[\s\S]*fDotSurfaceOffset\s*=\s*0\.05[\s\S]*fHitLightIntensity\s*=\s*2\.0[\s\S]*fHitLightSurfaceOffset\s*=\s*0\.75[\s\S]*parseBool[\s\S]*parseFloat' `
+    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*bDotEnabled\s*=\s*true[\s\S]*bHitLightEnabled\s*=\s*true[\s\S]*bDebugVisualizer\s*=\s*false[\s\S]*fDotRadius\s*=\s*0\.55[\s\S]*fDotEmissionScale\s*=\s*8\.0[\s\S]*fDotNearEmissionScale\s*=\s*16\.0[\s\S]*fDotSurfaceOffset\s*=\s*0\.05[\s\S]*fHitLightIntensity\s*=\s*2\.0[\s\S]*fHitLightSurfaceOffset\s*=\s*0\.75[\s\S]*parseBool[\s\S]*parseFloat' `
     'The global, dot, hit-light, debug, emission, intensity, radius, and surface-offset settings must have safe defaults.'
 Require-Match 'Config atomic dot-emission publication' ($configHeader + $config + $runtime) `
-    'std::atomic<float> _dotEmissionScale[\s\S]*\.dotEmissionScale\s*=[\s\S]*_dotEmissionScale\.load[\s\S]*_dotEmissionScale\.store[\s\S]*settings\.dotEmissionScale' `
-    'The live bounded dot-emission scale must participate in the coherent atomic snapshot and rendering path.'
+    'std::atomic<float> _dotEmissionScale[\s\S]*std::atomic<float> _dotNearEmissionScale[\s\S]*\.dotEmissionScale\s*=[\s\S]*_dotEmissionScale\.load[\s\S]*\.dotNearEmissionScale\s*=[\s\S]*_dotNearEmissionScale\.load[\s\S]*_dotEmissionScale\.store[\s\S]*_dotNearEmissionScale\.store[\s\S]*settings\.dotEmissionScale[\s\S]*settings\.dotNearEmissionScale' `
+    'Both live bounded emission endpoints must participate in the coherent atomic snapshot and rendering path.'
 Require-Match 'Config atomic hit-light publication' ($configHeader + $config) `
     'std::atomic_bool _hitLightEnabled[\s\S]*std::atomic<float> _hitLightIntensity[\s\S]*_hitLightSurfaceOffsetGame[\s\S]*\.hitLightEnabled\s*=[\s\S]*\.hitLightIntensity\s*=[\s\S]*\.hitLightSurfaceOffsetGame\s*=' `
     'All live hit-light settings must participate in the coherent atomic snapshot.'

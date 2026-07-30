@@ -499,8 +499,15 @@ namespace rock_emitters
             return false;
         }
 
+        /*
+         * Raw FO4VR 1.2.72 draw disassembly at
+         * 0x1428CF0E1..0x1428CF108 loads material +0x74 for each RGB
+         * constant submission. The persistent shape therefore needs only
+         * this four-byte unique-material write as distance changes; marking
+         * the material dirty every frame would add renderer rebuild work
+         * without changing the submitted value.
+         */
         _emissionScale = emissionScale;
-        setMaterialNeedsUpdate(_shape.get(), true);
         _factoryFailureLogged = false;
         return true;
     }

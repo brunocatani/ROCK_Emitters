@@ -14,6 +14,12 @@ namespace rock_emitters::laser_dot_policy
         float renderRadiusGame{ 0.0f };
     };
 
+    [[nodiscard]] bool resolveDistanceEmissionScale(
+        float hitDistanceGame,
+        float farEmissionScale,
+        float nearEmissionScale,
+        float& outEmissionScale) noexcept;
+
     [[nodiscard]] bool buildLaserDotPose(
         const Vec3& hitPointGame,
         const Vec3& hitNormalGame,

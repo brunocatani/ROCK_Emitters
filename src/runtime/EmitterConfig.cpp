@@ -24,6 +24,7 @@ namespace rock_emitters
             "bDebugVisualizer = false\n"
             "fDotRadius = 0.55\n"
             "fDotEmissionScale = 8.0\n"
+            "fDotNearEmissionScale = 16.0\n"
             "fDotSurfaceOffset = 0.05\n"
             "fHitLightIntensity = 2.0\n"
             "fHitLightSurfaceOffset = 0.75\n";
@@ -157,6 +158,7 @@ namespace rock_emitters
             bool debugVisualizerSeen = false;
             bool dotRadiusSeen = false;
             bool dotEmissionScaleSeen = false;
+            bool dotNearEmissionScaleSeen = false;
             bool dotSurfaceOffsetSeen = false;
             bool hitLightIntensitySeen = false;
             bool hitLightSurfaceOffsetSeen = false;
@@ -302,6 +304,26 @@ namespace rock_emitters
                     dotEmissionScaleSeen = true;
                 } else if (equalsIgnoreCase(
                                key,
+                               "fDotNearEmissionScale")) {
+                    if (dotNearEmissionScaleSeen) {
+                        error =
+                            "duplicate [Main] "
+                            "fDotNearEmissionScale entry";
+                        return std::nullopt;
+                    }
+                    if (!parseFloat(
+                            value,
+                            settings.dotNearEmissionScale) ||
+                        settings.dotNearEmissionScale < 1.0f ||
+                        settings.dotNearEmissionScale > 16.0f) {
+                        error =
+                            "[Main] fDotNearEmissionScale must be "
+                            "finite and within [1.0, 16.0]";
+                        return std::nullopt;
+                    }
+                    dotNearEmissionScaleSeen = true;
+                } else if (equalsIgnoreCase(
+                               key,
                                "fDotSurfaceOffset")) {
                     if (dotSurfaceOffsetSeen) {
                         error =
@@ -374,6 +396,13 @@ namespace rock_emitters
                 error = "[Main] must contain bEnabled exactly once";
                 return std::nullopt;
             }
+            if (settings.dotNearEmissionScale <
+                settings.dotEmissionScale) {
+                error =
+                    "[Main] fDotNearEmissionScale must be greater "
+                    "than or equal to fDotEmissionScale";
+                return std::nullopt;
+            }
             return settings;
         } catch (const std::exception& exception) {
             error = exception.what();
@@ -408,6 +437,9 @@ namespace rock_emitters
                     _dotRadiusGame.load(std::memory_order_relaxed),
                 .dotEmissionScale =
                     _dotEmissionScale.load(
+                        std::memory_order_relaxed),
+                .dotNearEmissionScale =
+                    _dotNearEmissionScale.load(
                         std::memory_order_relaxed),
                 .dotSurfaceOffsetGame =
                     _dotSurfaceOffsetGame.load(
@@ -446,6 +478,9 @@ namespace rock_emitters
             std::memory_order_relaxed);
         _dotEmissionScale.store(
             settings.dotEmissionScale,
+            std::memory_order_relaxed);
+        _dotNearEmissionScale.store(
+            settings.dotNearEmissionScale,
             std::memory_order_relaxed);
         _dotSurfaceOffsetGame.store(
             settings.dotSurfaceOffsetGame,
@@ -506,7 +541,9 @@ namespace rock_emitters
         logger::info(
             "ROCK Emitters config {}: enabled={}, dot={}, "
             "hitLight={}, debugVisualizer={}, radius={:.3f}, "
-            "dotEmissionScale={:.3f}, dotSurfaceOffset={:.3f}, "
+            "dotEmissionScale={:.3f}, "
+            "dotNearEmissionScale={:.3f}, "
+            "dotSurfaceOffset={:.3f}, "
             "lightIntensity={:.3f}, lightSurfaceOffset={:.3f}.",
             initialLoad ? "loaded" : "reloaded",
             parsed->enabled,
@@ -515,6 +552,7 @@ namespace rock_emitters
             parsed->debugVisualizer,
             parsed->dotRadiusGame,
             parsed->dotEmissionScale,
+            parsed->dotNearEmissionScale,
             parsed->dotSurfaceOffsetGame,
             parsed->hitLightIntensity,
             parsed->hitLightSurfaceOffsetGame);

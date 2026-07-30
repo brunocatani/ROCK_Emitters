@@ -16,6 +16,7 @@ namespace rock_emitters
         bool debugVisualizer{ false };
         float dotRadiusGame{ 0.55f };
         float dotEmissionScale{ 8.0f };
+        float dotNearEmissionScale{ 16.0f };
         float dotSurfaceOffsetGame{ 0.05f };
         float hitLightIntensity{ 2.0f };
         float hitLightSurfaceOffsetGame{ 0.75f };
@@ -59,6 +60,7 @@ namespace rock_emitters
         std::atomic_bool _debugVisualizer{ false };
         std::atomic<float> _dotRadiusGame{ 0.55f };
         std::atomic<float> _dotEmissionScale{ 8.0f };
+        std::atomic<float> _dotNearEmissionScale{ 16.0f };
         std::atomic<float> _dotSurfaceOffsetGame{ 0.05f };
         std::atomic<float> _hitLightIntensity{ 2.0f };
         std::atomic<float>

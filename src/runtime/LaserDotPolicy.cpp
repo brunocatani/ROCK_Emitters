@@ -8,6 +8,10 @@ namespace rock_emitters::laser_dot_policy
     namespace
     {
         constexpr float kStableFootprintDistanceGame = 300.0f;
+        constexpr float kNearEmissionDistanceGame = 150.0f;
+        constexpr float kFarEmissionDistanceGame = 650.0f;
+        constexpr float kMinimumEmissionScale = 1.0f;
+        constexpr float kMaximumEmissionScale = 16.0f;
 
         [[nodiscard]] bool finiteVector(const Vec3& value) noexcept
         {
@@ -65,6 +69,48 @@ namespace rock_emitters::laser_dot_policy
                     kStableFootprintDistanceGame);
             return radiusGame * distanceScale;
         }
+    }
+
+    bool resolveDistanceEmissionScale(
+        const float hitDistanceGame,
+        const float farEmissionScale,
+        const float nearEmissionScale,
+        float& outEmissionScale) noexcept
+    {
+        outEmissionScale = 0.0f;
+        if (!std::isfinite(hitDistanceGame) ||
+            !std::isfinite(farEmissionScale) ||
+            !std::isfinite(nearEmissionScale) ||
+            hitDistanceGame < 0.0f ||
+            farEmissionScale < kMinimumEmissionScale ||
+            farEmissionScale > kMaximumEmissionScale ||
+            nearEmissionScale < farEmissionScale ||
+            nearEmissionScale > kMaximumEmissionScale) {
+            return false;
+        }
+
+        /*
+         * The stable geometry already supplies the correct long-range
+         * footprint. Only add HDR energy below 650 game units: the squared
+         * progress keeps most of the boost through medium range, reaches the
+         * configured near value by 150 units, and returns exactly to the
+         * existing far value before the long-range presentation begins.
+         */
+        const float distanceProgress = std::clamp(
+            (hitDistanceGame - kNearEmissionDistanceGame) /
+                (kFarEmissionDistanceGame -
+                    kNearEmissionDistanceGame),
+            0.0f,
+            1.0f);
+        const float farWeight =
+            distanceProgress * distanceProgress;
+        outEmissionScale = std::clamp(
+            nearEmissionScale +
+                (farEmissionScale - nearEmissionScale) *
+                    farWeight,
+            farEmissionScale,
+            nearEmissionScale);
+        return std::isfinite(outEmissionScale);
     }
 
     bool buildLaserDotPose(

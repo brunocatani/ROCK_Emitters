@@ -562,40 +562,62 @@ namespace rock_emitters
             } else {
                 if (!settings.dotEnabled) {
                     _laserDot.hide();
-                } else if (!_laserDot.show(
-                               hitPose,
-                               settings.dotEmissionScale)) {
-                    if (logDiagnosticOnce(
-                            kDiagnosticDotSceneRejected)) {
-                        logger::warn(
-                            "Laser trace stage=dot-scene-rejected "
-                            "center=({:.3f},{:.3f},{:.3f}) "
+                } else {
+                    float effectiveEmissionScale = 0.0f;
+                    const bool emissionScaleValid =
+                        laser_dot_policy::resolveDistanceEmissionScale(
+                            raycast.hitDistanceGame,
+                            settings.dotEmissionScale,
+                            settings.dotNearEmissionScale,
+                            effectiveEmissionScale);
+                    if (!emissionScaleValid ||
+                        !_laserDot.show(
+                            hitPose,
+                            effectiveEmissionScale)) {
+                        if (logDiagnosticOnce(
+                                kDiagnosticDotSceneRejected)) {
+                            logger::warn(
+                                "Laser trace "
+                                "stage=dot-scene-rejected "
+                                "center=({:.3f},{:.3f},{:.3f}) "
+                                "configuredRadius={:.3f} "
+                                "renderRadius={:.3f} "
+                                "farEmission={:.3f} "
+                                "nearEmission={:.3f} "
+                                "effectiveEmission={:.3f}.",
+                                hitPose.centerGame.x,
+                                hitPose.centerGame.y,
+                                hitPose.centerGame.z,
+                                hitPose.configuredRadiusGame,
+                                hitPose.renderRadiusGame,
+                                settings.dotEmissionScale,
+                                settings.dotNearEmissionScale,
+                                effectiveEmissionScale);
+                        }
+                        _laserDot.hide();
+                    } else if (logDiagnosticOnce(
+                                   kDiagnosticDotVisible)) {
+                        logger::info(
+                            "Laser trace stage=dot-visible "
+                            "hitDistance={:.3f} "
+                            "hit=({:.3f},{:.3f},{:.3f}) "
+                            "normalValid={} "
                             "configuredRadius={:.3f} "
                             "renderRadius={:.3f} "
-                            "emissionScale={:.3f}.",
-                            hitPose.centerGame.x,
-                            hitPose.centerGame.y,
-                            hitPose.centerGame.z,
+                            "farEmission={:.3f} "
+                            "nearEmission={:.3f} "
+                            "effectiveEmission={:.3f}.",
+                            raycast.hitDistanceGame,
+                            raycast.hitPointGame.x,
+                            raycast.hitPointGame.y,
+                            raycast.hitPointGame.z,
+                            normalValid,
                             hitPose.configuredRadiusGame,
                             hitPose.renderRadiusGame,
-                            settings.dotEmissionScale);
+                            settings.dotEmissionScale,
+                            settings.dotNearEmissionScale,
+                            effectiveEmissionScale);
                     }
-                    _laserDot.hide();
-                } else if (logDiagnosticOnce(
-                               kDiagnosticDotVisible)) {
-                    logger::info(
-                        "Laser trace stage=dot-visible "
-                        "hitDistance={:.3f} hit=({:.3f},{:.3f},"
-                        "{:.3f}) normalValid={} configuredRadius={:.3f} "
-                        "renderRadius={:.3f} emissionScale={:.3f}.",
-                        raycast.hitDistanceGame,
-                        raycast.hitPointGame.x,
-                        raycast.hitPointGame.y,
-                        raycast.hitPointGame.z,
-                        normalValid,
-                        hitPose.configuredRadiusGame,
-                        hitPose.renderRadiusGame,
-                        settings.dotEmissionScale);
                 }
 
                 if (!settings.hitLightEnabled) {
