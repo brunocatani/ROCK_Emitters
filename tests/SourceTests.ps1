@@ -206,7 +206,7 @@ Reject-Match 'Hit light external or shadow dependency' ($hitLightScene + $hitLig
     'The dynamic hit light must not depend on an asset, flicker path, or shadow-light class.'
 
 Require-Match 'Config active path' $config `
-    'FOLDERID_Documents[\s\S]*My Games[\s\S]*Fallout4VR[\s\S]*ROCK_Emitters_Config[\s\S]*ROCK_Emitters\.ini' `
+    'FOLDERID_Documents[\s\S]*My Games[\s\S]*Fallout4VR[\s\S]*Mods_Config[\s\S]*ROCK_Emitters[\s\S]*ROCK_Emitters\.ini' `
     'The plugin must resolve the documented active Fallout 4 VR config path.'
 Require-Match 'Config service loop' $runtime `
     '_config\.initialize\(\)[\s\S]*_config\.poll\(\)[\s\S]*sleep_for\(250ms\)' `

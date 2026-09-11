@@ -117,7 +117,8 @@ namespace rock_emitters
         CoTaskMemFree(documents);
         path /= "My Games";
         path /= "Fallout4VR";
-        path /= "ROCK_Emitters_Config";
+        path /= "Mods_Config";
+        path /= "ROCK_Emitters";
         path /= "ROCK_Emitters.ini";
         return path;
     }

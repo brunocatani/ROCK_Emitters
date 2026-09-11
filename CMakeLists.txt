@@ -49,7 +49,7 @@ if(NOT EXISTS
 endif()
 
 set(ROCK_PROVIDER_SDK_INCLUDE_DIR
-  "${WORKSPACE_ROOT}/main_projects/ROCK/SDK/ROCK/include")
+  "${WORKSPACE_ROOT}/main_projects/RPS_SDK/SDK/ROCK/include")
 if(NOT EXISTS
     "${ROCK_PROVIDER_SDK_INCLUDE_DIR}/ROCKProviderApi.h")
   message(FATAL_ERROR
