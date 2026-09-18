@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "runtime/LaserRuntime.h"
+#include <Windows.h>
 #include "runtime/LaserDotPolicy.h"
 #include "runtime/MuzzleRayPolicy.h"
 
@@ -8,7 +9,7 @@ namespace rock_emitters
 {
     namespace
     {
-        using namespace rock::provider;
+
         using muzzle_ray_policy::MuzzleRay;
         using muzzle_ray_policy::Vec3;
 
@@ -33,7 +34,7 @@ namespace rock_emitters
 
         [[nodiscard]] bool hasGripStateFlag(
             const std::uint32_t flags,
-            const RockProviderEquippedWeaponGripStateFlagV1 flag) noexcept
+            const rock::api::weapon::EquippedWeaponGripStateFlagV1 flag) noexcept
         {
             return (flags & static_cast<std::uint32_t>(flag)) != 0;
         }
@@ -46,13 +47,13 @@ namespace rock_emitters
         }
 
         [[nodiscard]] Vec3 toVector(
-            const RockProviderPoint3& point) noexcept
+            const rock::api::Point3& point) noexcept
         {
             return { point.x, point.y, point.z };
         }
 
         void appendLine(
-            std::array<RockProviderDebugOverlayLineV1, kMaxDebugLines>&
+            std::array<rock::api::diagnostics::DebugOverlayLineV1, kMaxDebugLines>&
                 lines,
             std::uint32_t& lineCount,
             const Vec3& start,
@@ -80,8 +81,8 @@ namespace rock_emitters
 
     LaserRuntime& LaserRuntime::get()
     {
-        static LaserRuntime runtime;
-        return runtime;
+        static auto* runtime = new LaserRuntime();
+        return *runtime;
     }
 
     void LaserRuntime::start()
@@ -106,7 +107,13 @@ namespace rock_emitters
                         const bool logFailure =
                             attempt == 0 || (attempt % 20) == 19;
                         try {
-                            (void)connectOnce(logFailure);
+                            if (const auto* tasks=F4SE::GetTaskInterface(); tasks && !_connectPending.exchange(true)) {
+                                tasks->AddTask([this,logFailure] {
+                                    try { (void)connectOnce(logFailure); }
+                                    catch (...) { if(logFailure) logger::error("ROCK game-thread registration failed"); }
+                                    _connectPending.store(false);
+                                });
+                            }
                         } catch (const std::exception& error) {
                             if (logFailure) {
                                 logger::error(
@@ -137,122 +144,25 @@ namespace rock_emitters
             return true;
         }
 
-        const int initializeResult = RockProviderApi::initialize(
-            ROCK_PROVIDER_API_VERSION,
-            ROCK_PROVIDER_API_V1_WORLD_RAYCASTS_TABLE_BYTES);
-        const auto* api = RockProviderApi::inst;
-        if (initializeResult != 0 || !api) {
-            if (logFailure) {
-                logger::warn(
-                    "ROCK provider is not available yet (error {}).",
-                    initializeResult);
-            }
+        const auto module=GetModuleHandleA("ROCK.dll");
+        const auto query=module?reinterpret_cast<rock::api::QueryInterfaceV1>(GetProcAddress(module,rock::api::kQueryExportName)):nullptr;
+        using rock::api::Status;
+        auto status=_client.connect(query,"ROCK Emitters");
+        if(status==Status::Ok) status=_client.acquire(5,_core);
+        if(status==Status::Ok) status=_client.acquire(1,_weapon);
+        if(status==Status::Ok) status=_client.acquire(1,_collision);
+        if(status==Status::Ok) status=_client.acquire(2,_diagnostics);
+        std::uint64_t callbackToken{};
+        if(status==Status::Ok) {
+            _ownerToken.store(_client.owner(),std::memory_order_release);
+            status=_core->registerFrameCallbackForOwnerV1(_client.owner(),&LaserRuntime::onRockFrame,this,&callbackToken);
+        }
+        if(status!=Status::Ok) {
+            if(logFailure) logger::warn("ROCK modular muzzle-ray services unavailable: {}",static_cast<unsigned>(status));
+            const auto closed=_client.close();
+            if(closed==Status::Ok || closed==Status::OwnerNotRegistered) _ownerToken.store(0,std::memory_order_release);
             return false;
         }
-
-        RockProviderLimitsV1 limits{};
-        const bool featuresAvailable =
-            api->getProviderLimitsV1 &&
-            api->getProviderLimitsV1(&limits) &&
-            supportsEquippedWeaponGripStateV1(limits) &&
-            supportsDebugOverlayPublicationV1(limits) &&
-            supportsOwnerFrameCallbacksV1() &&
-            supportsWorldRaycastsV1();
-        if (!featuresAvailable) {
-            if (logFailure) {
-                logger::warn(
-                    "ROCK V1 is missing one or more universal muzzle-ray "
-                    "features.");
-            }
-            return false;
-        }
-
-        if (!api->registerConsumerV1 ||
-            !api->unregisterConsumerV1 ||
-            !api->registerFrameCallbackForOwnerV1 ||
-            !api->unregisterFrameCallbackForOwnerV1 ||
-            !api->getEquippedWeaponGripStateV1 ||
-            !api->publishDebugOverlayV1 ||
-            !api->clearDebugOverlayV1 ||
-            !api->queryWorldRaycastV1) {
-            if (logFailure) {
-                logger::warn(
-                    "ROCK V1 table is missing a required function pointer.");
-            }
-            return false;
-        }
-
-        RockProviderConsumerRegistrationV1 registration{};
-        std::snprintf(
-            registration.modName,
-            sizeof(registration.modName),
-            "ROCK Emitters");
-        registration.requestedCapabilities =
-            static_cast<std::uint32_t>(
-                RockProviderConsumerCapabilityV1::FrameSnapshots) |
-            static_cast<std::uint32_t>(
-                RockProviderConsumerCapabilityV1::
-                    EquippedWeaponGripState) |
-            static_cast<std::uint32_t>(
-                RockProviderConsumerCapabilityV1::
-                    DebugOverlayPublication) |
-            static_cast<std::uint32_t>(
-                RockProviderConsumerCapabilityV1::WorldRaycasts);
-
-        RockProviderConsumerHandleV1 handle{};
-        const auto registrationResult =
-            api->registerConsumerV1(&registration, &handle);
-        constexpr std::array requiredCapabilities{
-            RockProviderConsumerCapabilityV1::FrameSnapshots,
-            RockProviderConsumerCapabilityV1::EquippedWeaponGripState,
-            RockProviderConsumerCapabilityV1::DebugOverlayPublication,
-            RockProviderConsumerCapabilityV1::WorldRaycasts,
-        };
-        bool capabilitiesGranted =
-            registrationResult == RockProviderResultV1::Ok &&
-            handle.ownerToken != 0;
-        for (const auto capability : requiredCapabilities) {
-            capabilitiesGranted =
-                capabilitiesGranted &&
-                hasConsumerCapabilityV1(
-                    handle.grantedCapabilities,
-                    capability);
-        }
-        if (!capabilitiesGranted) {
-            if (handle.ownerToken != 0) {
-                (void)api->unregisterConsumerV1(handle.ownerToken);
-            }
-            if (logFailure) {
-                logger::warn(
-                    "ROCK consumer registration failed or omitted a "
-                    "required capability (result {}).",
-                    static_cast<std::uint32_t>(registrationResult));
-            }
-            return false;
-        }
-
-        _ownerToken.store(
-            handle.ownerToken,
-            std::memory_order_release);
-        std::uint64_t callbackToken = 0;
-        const auto callbackResult =
-            api->registerFrameCallbackForOwnerV1(
-                handle.ownerToken,
-                &LaserRuntime::onRockFrame,
-                this,
-                &callbackToken);
-        if (callbackResult != RockProviderResultV1::Ok ||
-            callbackToken == 0) {
-            _ownerToken.store(0, std::memory_order_release);
-            (void)api->unregisterConsumerV1(handle.ownerToken);
-            if (logFailure) {
-                logger::warn(
-                    "ROCK rejected the owner frame callback (result {}).",
-                    static_cast<std::uint32_t>(callbackResult));
-            }
-            return false;
-        }
-
         _callbackToken.store(
             callbackToken,
             std::memory_order_release);
@@ -261,13 +171,13 @@ namespace rock_emitters
             "surface dot, non-shadow hit light, and optional debug "
             "visualizer share one exact-origin muzzle ray per enabled "
             "frame.",
-            handle.ownerToken,
+            _client.owner(),
             callbackToken);
         return true;
     }
 
-    void ROCK_PROVIDER_CALL LaserRuntime::onRockFrame(
-        const RockProviderFrameSnapshot* snapshot,
+    void ROCK_CALL LaserRuntime::onRockFrame(
+        const rock::api::core::SnapshotV1* snapshot,
         void* userData) noexcept
     {
         if (!snapshot || !userData) {
@@ -311,7 +221,7 @@ namespace rock_emitters
         if (!_overlayPublished) {
             return;
         }
-        const auto* api = RockProviderApi::inst;
+        const auto* api = _diagnostics;
         const auto ownerToken =
             _ownerToken.load(std::memory_order_acquire);
         if (api && ownerToken != 0 && api->clearDebugOverlayV1) {
@@ -321,14 +231,20 @@ namespace rock_emitters
     }
 
     void LaserRuntime::processFrame(
-        const RockProviderFrameSnapshot& snapshot)
+        const rock::api::core::SnapshotV1& snapshot)
     {
-        const auto* api = RockProviderApi::inst;
+        const auto* api = _diagnostics;
         const auto ownerToken =
             _ownerToken.load(std::memory_order_acquire);
         if (!api || ownerToken == 0) {
             return;
         }
+
+        rock::api::weapon::EquippedWeaponStateV1 equipped{};
+        const bool identityAvailable=_weapon->getEquippedWeaponStateV1(ownerToken,&equipped)==rock::api::Status::Ok &&
+            equipped.frameIndex==snapshot.frameIndex && equipped.worldGeneration==snapshot.worldGeneration &&
+            equipped.skeletonGeneration==snapshot.skeletonGeneration && equipped.providerGeneration==snapshot.providerGeneration;
+        const auto weaponGenerationKey=identityAvailable?equipped.weaponGenerationKey:0;
 
         if (_sessionResetRequested.exchange(
                 false,
@@ -354,18 +270,18 @@ namespace rock_emitters
             snapshot.providerReady == 0 ||
             snapshot.menuBlocking != 0 ||
             snapshot.configBlocking != 0 ||
-             snapshot.weaponGenerationKey == 0) {
+             weaponGenerationKey == 0) {
             clearOverlay();
             hideHitEffects();
             resetWeaponState();
             return;
         }
 
-        if (_weaponGenerationKey != snapshot.weaponGenerationKey) {
+        if (_weaponGenerationKey != weaponGenerationKey) {
             clearOverlay();
             hideHitEffects();
             resetWeaponState();
-            _weaponGenerationKey = snapshot.weaponGenerationKey;
+            _weaponGenerationKey = weaponGenerationKey;
             logger::info(
                 "Weapon generation {}: laser dot={}, hit light={}, "
                 "debug visualizer={}.",
@@ -390,17 +306,17 @@ namespace rock_emitters
                 return true;
             };
 
-        RockProviderEquippedWeaponGripStateV1 weaponState{};
+        rock::api::weapon::EquippedWeaponGripStateV1 weaponState{};
         const bool weaponStateQuerySucceeded =
-            api->getEquippedWeaponGripStateV1(
+            _weapon->getEquippedWeaponGripStateV1(
                 ownerToken,
-                &weaponState);
+                &weaponState)==rock::api::Status::Ok;
         if (!weaponStateQuerySucceeded) {
             if (logDiagnosticOnce(kDiagnosticGripQueryFailed)) {
                 logger::warn(
                     "Laser trace stage=grip-query-failed "
                     "snapshotGeneration={}.",
-                    snapshot.weaponGenerationKey);
+                    weaponGenerationKey);
             }
             clearOverlay();
             hideHitEffects();
@@ -408,14 +324,14 @@ namespace rock_emitters
         }
         if (!hasGripStateFlag(
                 weaponState.flags,
-                RockProviderEquippedWeaponGripStateFlagV1::Valid)) {
+                rock::api::weapon::EquippedWeaponGripStateFlagV1::Valid)) {
             if (logDiagnosticOnce(kDiagnosticGripInvalid)) {
                 logger::warn(
                     "Laser trace stage=grip-invalid flags=0x{:08X} "
                     "stateGeneration={} snapshotGeneration={}.",
                     weaponState.flags,
                     weaponState.weaponGenerationKey,
-                    snapshot.weaponGenerationKey);
+                    weaponGenerationKey);
             }
             clearOverlay();
             hideHitEffects();
@@ -423,7 +339,7 @@ namespace rock_emitters
         }
         if (!hasGripStateFlag(
                 weaponState.flags,
-                RockProviderEquippedWeaponGripStateFlagV1::
+                rock::api::weapon::EquippedWeaponGripStateFlagV1::
                     MuzzleWorldValid)) {
             if (logDiagnosticOnce(
                     kDiagnosticMuzzleUnavailable)) {
@@ -434,7 +350,7 @@ namespace rock_emitters
                     "{:.3f}) direction=({:.6f},{:.6f},{:.6f}).",
                     weaponState.flags,
                     weaponState.weaponGenerationKey,
-                    snapshot.weaponGenerationKey,
+                    weaponGenerationKey,
                     weaponState.muzzleOriginGame.x,
                     weaponState.muzzleOriginGame.y,
                     weaponState.muzzleOriginGame.z,
@@ -447,14 +363,14 @@ namespace rock_emitters
             return;
         }
         if (weaponState.weaponGenerationKey !=
-            snapshot.weaponGenerationKey) {
+            weaponGenerationKey) {
             if (logDiagnosticOnce(
                     kDiagnosticGenerationMismatch)) {
                 logger::warn(
                     "Laser trace stage=generation-mismatch "
                     "stateGeneration={} snapshotGeneration={}.",
                     weaponState.weaponGenerationKey,
-                    snapshot.weaponGenerationKey);
+                    weaponGenerationKey);
             }
             clearOverlay();
             hideHitEffects();
@@ -484,7 +400,7 @@ namespace rock_emitters
             return;
         }
 
-        RockProviderWorldRaycastRequestV1 request{};
+        rock::api::collision::WorldRaycastRequestV1 request{};
         request.startGame = {
             ray.visualOrigin.x,
             ray.visualOrigin.y,
@@ -500,14 +416,14 @@ namespace rock_emitters
         request.skeletonGeneration = snapshot.skeletonGeneration;
         request.providerGeneration = snapshot.providerGeneration;
 
-        RockProviderWorldRaycastResultV1 raycast{};
-        const auto raycastResult = api->queryWorldRaycastV1(
+        rock::api::collision::WorldRaycastResultV1 raycast{};
+        const auto raycastResult = _collision->queryWorldRaycastV1(
             ownerToken,
             &request,
             &raycast);
         const int raycastResultValue =
             static_cast<int>(raycastResult);
-        if (raycastResult != RockProviderResultV1::Ok) {
+        if (raycastResult != rock::api::Status::Ok) {
             clearOverlay();
             hideHitEffects();
             if (_lastRaycastResult != raycastResultValue) {
@@ -519,12 +435,12 @@ namespace rock_emitters
             return;
         }
         _lastRaycastResult =
-            static_cast<int>(RockProviderResultV1::Ok);
+            static_cast<int>(rock::api::Status::Ok);
 
         const auto hitPoint = toVector(raycast.hitPointGame);
         const auto normalFlag =
             static_cast<std::uint32_t>(
-                RockProviderWorldRaycastResultFlagV1::NormalValid);
+                rock::api::collision::WorldRaycastResultFlagV1::NormalValid);
         const bool normalValid =
             (raycast.flags & normalFlag) != 0;
         const bool hitEffectEnabled =
@@ -680,7 +596,7 @@ namespace rock_emitters
         }
 
         std::array<
-            RockProviderDebugOverlayLineV1,
+            rock::api::diagnostics::DebugOverlayLineV1,
             kMaxDebugLines>
             lines{};
         std::uint32_t lineCount = 0;
@@ -774,7 +690,7 @@ namespace rock_emitters
             }
         }
 
-        RockProviderDebugOverlayPublicationV1 publication{};
+        rock::api::diagnostics::DebugOverlayPublicationV1 publication{};
         publication.lineCount = lineCount;
         publication.lines = lines.data();
         publication.worldGeneration = snapshot.worldGeneration;
@@ -788,14 +704,14 @@ namespace rock_emitters
             &publication);
         const int overlayResultValue =
             static_cast<int>(overlayResult);
-        if (overlayResult != RockProviderResultV1::Ok &&
+        if (overlayResult != rock::api::Status::Ok &&
             _lastOverlayResult != overlayResultValue) {
             logger::warn(
                 "Debug overlay publication failed (result {}).",
                 overlayResultValue);
         }
         _lastOverlayResult = overlayResultValue;
-        if (overlayResult != RockProviderResultV1::Ok) {
+        if (overlayResult != rock::api::Status::Ok) {
             clearOverlay();
             return;
         }

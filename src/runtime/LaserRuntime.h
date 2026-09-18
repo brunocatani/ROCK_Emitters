@@ -1,6 +1,9 @@
 #pragma once
 
-#include "ROCKProviderApi.h"
+#include <ROCK/Client.h>
+#include <ROCK/Weapon.h>
+#include <ROCK/Collision.h>
+#include <ROCK/Diagnostics.h>
 #include "runtime/EmitterConfig.h"
 #include "runtime/LaserDotScene.h"
 #include "runtime/LaserHitLightScene.h"
@@ -25,18 +28,24 @@ namespace rock_emitters
         LaserRuntime(const LaserRuntime&) = delete;
         LaserRuntime& operator=(const LaserRuntime&) = delete;
 
-        static void ROCK_PROVIDER_CALL onRockFrame(
-            const rock::provider::RockProviderFrameSnapshot* snapshot,
+        static void ROCK_CALL onRockFrame(
+            const rock::api::core::SnapshotV1* snapshot,
             void* userData) noexcept;
 
         [[nodiscard]] bool connectOnce(bool logFailure);
         void processFrame(
-            const rock::provider::RockProviderFrameSnapshot& snapshot);
+            const rock::api::core::SnapshotV1& snapshot);
         void resetWeaponState() noexcept;
         void hideHitEffects() noexcept;
         void resetHitEffects() noexcept;
         void clearOverlay() noexcept;
 
+        rock::api::Client _client;
+        const rock::api::core::ApiV1* _core{};
+        const rock::api::weapon::ApiV1* _weapon{};
+        const rock::api::collision::ApiV1* _collision{};
+        const rock::api::diagnostics::ApiV1* _diagnostics{};
+        std::atomic_bool _connectPending{false};
         EmitterConfig _config{};
         LaserDotScene _laserDot{};
         LaserHitLightScene _hitLight{};

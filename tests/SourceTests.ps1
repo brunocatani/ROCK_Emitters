@@ -57,7 +57,7 @@ $config = Read-Source $Root 'src/runtime/EmitterConfig.cpp'
 $configHeader = Read-Source $Root 'src/runtime/EmitterConfig.h'
 $cmake = Read-Source $Root 'CMakeLists.txt'
 $loaderGate = Read-Source $Root 'cmake/VerifyFo4VrLoader.cmake'
-$providerHeader = Read-Source $RockRoot 'src/api/ROCKProviderApi.h'
+$providerHeader = Read-Source (Join-Path $RockRoot '../../my_frameworks_and_sdks/RPS_SDK/SDK/ROCK/include') 'ROCK/Weapon.h'
 $providerGlue = Read-Source $RockRoot 'src/physics-interaction/core/PhysicsInteractionProvider.inl'
 
 Require-Match 'Plugin loader' $main `
@@ -74,7 +74,7 @@ Require-Match 'Configure gate implementation' $loaderGate `
     'The configure gate must reject cross-domain runtime comparisons.'
 
 Require-Match 'Runtime capability negotiation' $runtime `
-    'ROCK_PROVIDER_API_V1_WORLD_RAYCASTS_TABLE_BYTES[\s\S]*supportsEquippedWeaponGripStateV1\([\s\S]*supportsDebugOverlayPublicationV1\([\s\S]*supportsWorldRaycastsV1\(\)' `
+    '_client\.acquire\(5,_core\)[\s\S]*_client\.acquire\(1,_weapon\)[\s\S]*_client\.acquire\(1,_collision\)[\s\S]*_client\.acquire\(2,_diagnostics\)' `
     'The consumer must negotiate only the ROCK services needed for the universal muzzle ray.'
 Require-Match 'Runtime muzzle query' $runtime `
     'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `
@@ -86,7 +86,7 @@ if ([regex]::Matches($runtime, 'queryWorldRaycastV1\s*\(').Count -ne 1) {
     $failures.Add('Runtime: the universal test must contain exactly one world-raycast call site.')
 }
 Require-Match 'Runtime fixed storage' $runtime `
-    'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}RockProviderDebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
+    'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}rock::api::diagnostics::DebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
     'The single ray and impact marker must use bounded fixed storage.'
 Require-Match 'Runtime production dot' $runtime `
     'hitEffectEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*settings\.dotEnabled[\s\S]*resolveDistanceEmissionScale\(\s*raycast\.hitDistanceGame,\s*settings\.dotEmissionScale,\s*settings\.dotNearEmissionScale,\s*effectiveEmissionScale\)[\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*\)' `

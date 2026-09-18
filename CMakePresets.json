@@ -46,7 +46,7 @@
     {
       "name": "fast",
       "inherits": ["cmake-dev", "vcpkg", "windows", "vs2022"],
-      "binaryDir": "${sourceDir}/build-fast",
+      "binaryDir": "${sourceDir}/build-emitters-fast",
       "cacheVariables": {
         "BUILD_ROCK_EMITTERS_TESTS": false,
         "POST_BUILD_COPY_PLUGIN": false
@@ -55,7 +55,7 @@
     {
       "name": "tests",
       "inherits": ["cmake-dev", "vcpkg", "windows", "vs2022"],
-      "binaryDir": "${sourceDir}/build-tests",
+      "binaryDir": "${sourceDir}/build-emitters-tests",
       "cacheVariables": {
         "BUILD_ROCK_EMITTERS_TESTS": true,
         "POST_BUILD_COPY_PLUGIN": false
