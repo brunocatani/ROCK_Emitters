@@ -30,18 +30,26 @@ namespace
             return;
         }
 
-        switch (message->type) {
-        case F4SE::MessagingInterface::kGameLoaded:
-        case F4SE::MessagingInterface::kGameDataReady:
-        case F4SE::MessagingInterface::kPostLoadGame:
-        case F4SE::MessagingInterface::kNewGame:
-            rock_emitters::LaserRuntime::get().start();
-            break;
-        case F4SE::MessagingInterface::kPreLoadGame:
-            rock_emitters::LaserRuntime::get().requestSessionReset();
-            break;
-        default:
-            break;
+        try {
+            switch (message->type) {
+            case F4SE::MessagingInterface::kPostLoad:
+            case F4SE::MessagingInterface::kPostPostLoad:
+            case F4SE::MessagingInterface::kGameLoaded:
+            case F4SE::MessagingInterface::kGameDataReady:
+            case F4SE::MessagingInterface::kPostLoadGame:
+            case F4SE::MessagingInterface::kNewGame:
+                rock_emitters::LaserRuntime::get().start();
+                break;
+            case F4SE::MessagingInterface::kPreLoadGame:
+                rock_emitters::LaserRuntime::get().requestSessionReset();
+                break;
+            default:
+                break;
+            }
+        } catch (const std::exception& error) {
+            reportPluginBoundaryFailure("F4SE message", error.what());
+        } catch (...) {
+            reportPluginBoundaryFailure("F4SE message", nullptr);
         }
     }
 }

@@ -1,9 +1,6 @@
 #pragma once
 
-#include <ROCK/Client.h>
-#include <ROCK/Weapon.h>
-#include <ROCK/Collision.h>
-#include <ROCK/Diagnostics.h>
+#include "runtime/RockConnection.h"
 #include "runtime/EmitterConfig.h"
 #include "runtime/LaserDotScene.h"
 #include "runtime/LaserHitLightScene.h"
@@ -32,7 +29,7 @@ namespace rock_emitters
             const rock::api::core::SnapshotV1* snapshot,
             void* userData) noexcept;
 
-        [[nodiscard]] bool connectOnce(bool logFailure);
+        void connectOnce();
         void processFrame(
             const rock::api::core::SnapshotV1& snapshot);
         void resetWeaponState() noexcept;
@@ -40,20 +37,14 @@ namespace rock_emitters
         void resetHitEffects() noexcept;
         void clearOverlay() noexcept;
 
-        rock::api::Client _client;
-        const rock::api::core::ApiV1* _core{};
-        const rock::api::weapon::ApiV1* _weapon{};
-        const rock::api::collision::ApiV1* _collision{};
-        const rock::api::diagnostics::ApiV1* _diagnostics{};
-        std::atomic_bool _connectPending{false};
+        RockConnection _rock;
         EmitterConfig _config{};
         LaserDotScene _laserDot{};
         LaserHitLightScene _hitLight{};
-        std::atomic_bool _discoveryStarted{ false };
+        bool _configStarted{ false };
         std::atomic_bool _sessionResetRequested{ false };
-        std::atomic_uint64_t _ownerToken{ 0 };
-        std::atomic_uint64_t _callbackToken{ 0 };
-        std::jthread _discoveryThread{};
+        std::jthread _configThread{};
+        int _lastConnectResult{ -1 };
 
         std::uint64_t _worldGeneration{ 0 };
         std::uint64_t _weaponGenerationKey{ 0 };

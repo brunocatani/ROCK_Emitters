@@ -73,9 +73,6 @@ Require-Match 'Configure gate implementation' $loaderGate `
     'RuntimeVersion\\\\\(\\\\\)[\s\S]*F4SE::RUNTIME_VR' `
     'The configure gate must reject cross-domain runtime comparisons.'
 
-Require-Match 'Runtime capability negotiation' $runtime `
-    '_client\.acquire\(5,_core\)[\s\S]*_client\.acquire\(1,_weapon\)[\s\S]*_client\.acquire\(1,_collision\)[\s\S]*_client\.acquire\(2,_diagnostics\)' `
-    'The consumer must negotiate only the ROCK services needed for the universal muzzle ray.'
 Require-Match 'Runtime muzzle query' $runtime `
     'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `
     'Each frame must consume ROCK muzzle origin and direction only when the validity flag is set.'
@@ -229,7 +226,7 @@ Require-Match 'Config deploy' $cmake `
 
 Require-Match 'Provider muzzle fields' $providerHeader `
     'MuzzleWorldValid\s*=\s*1u\s*<<\s*7[\s\S]*muzzleOriginGame[\s\S]*muzzleDirectionGame[\s\S]*reserved\[2\]' `
-    'ROCK V1 must expose muzzle values from reserved grip-state storage without a version bump.'
+    'The released Weapon V1 grip-state layout must retain its published muzzle fields.'
 Require-Match 'Provider muzzle authority' $providerGlue `
     'getEquippedProjectileNode\(\)[\s\S]*projectileNode->world[\s\S]*rotate\.entry\[1\]\[0\][\s\S]*rotate\.entry\[1\]\[1\][\s\S]*rotate\.entry\[1\]\[2\][\s\S]*muzzleDirection\s*/=\s*directionLength[\s\S]*MuzzleWorldValid' `
     'ROCK must source the exact barrel tip and normalized +Y bullet axis from the equip-time projectile node.'

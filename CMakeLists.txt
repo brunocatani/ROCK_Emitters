@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.1.0)
+set(VERSION 0.1.1)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -114,6 +114,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/runtime/LaserHitLightScene.h"
   "${SOURCE_DIR}/runtime/LaserRuntime.cpp"
   "${SOURCE_DIR}/runtime/LaserRuntime.h"
+  "${SOURCE_DIR}/runtime/RockConnection.h"
   "${SOURCE_DIR}/support/Logger.h"
   "${BUILD_DIR}/include/Version.h"
   "${BUILD_DIR}/version.rc"
@@ -222,12 +223,24 @@ if(BUILD_ROCK_EMITTERS_TESTS)
     NAME ROCKEmittersMuzzleRayPolicyTests
     COMMAND "$<TARGET_FILE:ROCKEmittersMuzzleRayPolicyTests>")
 
+  add_executable(ROCKEmittersConnectionTests
+    "${ROOT_DIR}/tests/RockConnectionTests.cpp")
+  target_compile_features(ROCKEmittersConnectionTests PRIVATE cxx_std_23)
+  target_include_directories(ROCKEmittersConnectionTests PRIVATE
+    "${SOURCE_DIR}"
+    "${ROCK_PROVIDER_SDK_INCLUDE_DIR}")
+  target_compile_options(ROCKEmittersConnectionTests PRIVATE
+    /sdl /utf-8 /permissive- /Zc:__cplusplus /Zc:preprocessor /W4)
+  add_test(
+    NAME ROCKEmittersConnectionTests
+    COMMAND "$<TARGET_FILE:ROCKEmittersConnectionTests>")
+
   find_program(PWSH_EXECUTABLE NAMES pwsh REQUIRED)
   add_test(
     NAME ROCKEmittersSourceTests
     COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
       "${ROOT_DIR}/tests/SourceTests.ps1"
       -Root "${ROOT_DIR}"
-      -RockRoot "${WORKSPACE_ROOT}/main_projects/ROCK_v0.9"
+      -RockRoot "${WORKSPACE_ROOT}/main_projects/ROCK"
   )
 endif()
