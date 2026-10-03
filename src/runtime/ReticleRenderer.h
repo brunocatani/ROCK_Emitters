@@ -1,0 +1,21 @@
+#pragma once
+
+#include "runtime/ReticlePolicy.h"
+
+#include <cstdint>
+
+namespace rock_emitters
+{
+    // One process-lifetime service. Startup compiles shaders and installs the
+    // guarded native draw call hooks. The ROCK callback publishes values only;
+    // rendering borrows scene objects solely within their engine draw call.
+    class ReticleRenderer final
+    {
+    public:
+        static bool start() noexcept;
+        static void publish(std::uint64_t weaponGeneration,
+            const reticle_policy::Target& target) noexcept;
+        static void clear() noexcept;
+        static void report() noexcept;
+    };
+}

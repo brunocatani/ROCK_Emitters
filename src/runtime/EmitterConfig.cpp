@@ -22,6 +22,7 @@ namespace rock_emitters
             "bDotEnabled = true\n"
             "bHitLightEnabled = true\n"
             "bDebugVisualizer = false\n"
+            "bCorrectedReticles = true\n"
             "fDotRadius = 0.55\n"
             "fDotEmissionScale = 8.0\n"
             "fDotNearEmissionScale = 16.0\n"
@@ -157,6 +158,7 @@ namespace rock_emitters
             bool dotEnabledSeen = false;
             bool hitLightEnabledSeen = false;
             bool debugVisualizerSeen = false;
+            bool correctedReticlesSeen = false;
             bool dotRadiusSeen = false;
             bool dotEmissionScaleSeen = false;
             bool dotNearEmissionScaleSeen = false;
@@ -208,7 +210,13 @@ namespace rock_emitters
                 const auto value = trim(
                     std::string_view(normalized).substr(separator + 1));
 
-                if (equalsIgnoreCase(key, "bEnabled")) {
+                if (equalsIgnoreCase(key, "bCorrectedReticles")) {
+                    if (correctedReticlesSeen || !parseBool(value, settings.correctedReticles)) {
+                        error = "duplicate or invalid [Main] bCorrectedReticles entry";
+                        return std::nullopt;
+                    }
+                    correctedReticlesSeen = true;
+                } else if (equalsIgnoreCase(key, "bEnabled")) {
                     if (enabledSeen) {
                         error = "duplicate [Main] bEnabled entry";
                         return std::nullopt;
@@ -434,6 +442,7 @@ namespace rock_emitters
                 .debugVisualizer =
                     _debugVisualizer.load(
                         std::memory_order_relaxed),
+                .correctedReticles = _correctedReticles.load(std::memory_order_relaxed),
                 .dotRadiusGame =
                     _dotRadiusGame.load(std::memory_order_relaxed),
                 .dotEmissionScale =
@@ -474,6 +483,7 @@ namespace rock_emitters
         _debugVisualizer.store(
             settings.debugVisualizer,
             std::memory_order_relaxed);
+        _correctedReticles.store(settings.correctedReticles, std::memory_order_relaxed);
         _dotRadiusGame.store(
             settings.dotRadiusGame,
             std::memory_order_relaxed);
@@ -541,7 +551,7 @@ namespace rock_emitters
         _missingFileLogged = false;
         logger::info(
             "ROCK Emitters config {}: enabled={}, dot={}, "
-            "hitLight={}, debugVisualizer={}, radius={:.3f}, "
+            "hitLight={}, debugVisualizer={}, correctedReticles={}, radius={:.3f}, "
             "dotEmissionScale={:.3f}, "
             "dotNearEmissionScale={:.3f}, "
             "dotSurfaceOffset={:.3f}, "
@@ -551,6 +561,7 @@ namespace rock_emitters
             parsed->dotEnabled,
             parsed->hitLightEnabled,
             parsed->debugVisualizer,
+            parsed->correctedReticles,
             parsed->dotRadiusGame,
             parsed->dotEmissionScale,
             parsed->dotNearEmissionScale,

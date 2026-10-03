@@ -14,6 +14,7 @@ namespace rock_emitters
         bool dotEnabled{ true };
         bool hitLightEnabled{ true };
         bool debugVisualizer{ false };
+        bool correctedReticles{ true };
         float dotRadiusGame{ 0.55f };
         float dotEmissionScale{ 8.0f };
         float dotNearEmissionScale{ 16.0f };
@@ -58,6 +59,7 @@ namespace rock_emitters
         std::atomic_bool _dotEnabled{ true };
         std::atomic_bool _hitLightEnabled{ true };
         std::atomic_bool _debugVisualizer{ false };
+        std::atomic_bool _correctedReticles{ true };
         std::atomic<float> _dotRadiusGame{ 0.55f };
         std::atomic<float> _dotEmissionScale{ 8.0f };
         std::atomic<float> _dotNearEmissionScale{ 16.0f };

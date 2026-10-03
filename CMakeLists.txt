@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.1.1)
+set(VERSION 0.2.0)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -85,6 +85,8 @@ configure_file(
   @ONLY)
 
 add_library(ROCKEmittersCore STATIC
+  "${SOURCE_DIR}/runtime/ReticlePolicy.cpp"
+  "${SOURCE_DIR}/runtime/ReticlePolicy.h"
   "${SOURCE_DIR}/runtime/LaserDotPolicy.cpp"
   "${SOURCE_DIR}/runtime/LaserDotPolicy.h"
   "${SOURCE_DIR}/runtime/MuzzleRayPolicy.cpp"
@@ -115,6 +117,9 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/runtime/LaserRuntime.cpp"
   "${SOURCE_DIR}/runtime/LaserRuntime.h"
   "${SOURCE_DIR}/runtime/RockConnection.h"
+  "${SOURCE_DIR}/runtime/ReticleRenderer.cpp"
+  "${SOURCE_DIR}/runtime/ReticleRenderer.h"
+  "${SOURCE_DIR}/runtime/ReticleShaders.h"
   "${SOURCE_DIR}/support/Logger.h"
   "${BUILD_DIR}/include/Version.h"
   "${BUILD_DIR}/version.rc"
@@ -140,6 +145,8 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
   CommonLibF4::CommonLibF4
   spdlog::spdlog
   shell32.lib
+  d3d11.lib
+  d3dcompiler.lib
 )
 
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}/PCH.h")
@@ -202,6 +209,12 @@ option(
   OFF)
 if(BUILD_ROCK_EMITTERS_TESTS)
   enable_testing()
+
+  add_executable(ROCKEmittersReticleTests "${ROOT_DIR}/tests/ReticleTests.cpp")
+  target_compile_features(ROCKEmittersReticleTests PRIVATE cxx_std_23)
+  target_link_libraries(ROCKEmittersReticleTests PRIVATE ROCKEmittersCore d3d11.lib d3dcompiler.lib)
+  target_compile_definitions(ROCKEmittersReticleTests PRIVATE NOMINMAX)
+  add_test(NAME ROCKEmittersReticleTests COMMAND "$<TARGET_FILE:ROCKEmittersReticleTests>")
 
   add_executable(ROCKEmittersMuzzleRayPolicyTests
     "${ROOT_DIR}/tests/MuzzleRayPolicyTests.cpp")

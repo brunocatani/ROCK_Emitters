@@ -1,0 +1,227 @@
+#include "runtime/ReticlePolicy.h"
+#include "runtime/ReticleShaders.h"
+
+#include <Windows.h>
+#include <DirectXMath.h>
+#include <d3d11.h>
+#include <d3dcompiler.h>
+#include <wrl/client.h>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <iostream>
+#include <limits>
+#include <stdexcept>
+
+namespace
+{
+    using namespace rock_emitters;
+    using namespace DirectX;
+    using Microsoft::WRL::ComPtr;
+    using reticle_policy::Vec3;
+    unsigned checks{};
+
+    void expect(bool value, const char* message)
+    {
+        ++checks;
+        if (!value) throw std::runtime_error(message);
+    }
+
+    void require(HRESULT hr, const char* message) { expect(SUCCEEDED(hr), message); }
+    bool approximately(float a, float b) { return std::abs(a - b) < 1.0e-5f; }
+
+    void geometryTests()
+    {
+        const Vec3 center{ 0, 10, 0 }, forward{ 0, 1, 0 }, right{ 1, 0, 0 };
+        const reticle_policy::Target hit{ { 0, 1000, 0 }, true };
+        for (float eyeX : { -0.5f, 0.0f, 0.5f, 1.0f }) {
+            reticle_policy::EyeAim aim;
+            expect(reticle_policy::buildEyeAim({ eyeX, 0, 0 }, center, forward, right, hit, aim), "eye must have a forward target");
+            float u{}, v{};
+            expect(reticle_policy::projectUv(aim, { eyeX * 0.99f, 10, 0 }, 0.016f, u, v), "eye-target intersection must be visible");
+            expect(approximately(u, 0.5f) && approximately(v, 0.5f), "both eyes must project the target onto the texture center");
+        }
+        reticle_policy::EyeAim aim;
+        expect(reticle_policy::buildEyeAim({ 1, 0, 0 }, center, forward, right, hit, aim), "translated eye");
+        float u{}, v{};
+        expect(!reticle_policy::projectUv(aim, center, 0.016f, u, v), "a fixed near-plane dot is not the translated eye's aim");
+        expect(reticle_policy::buildEyeAim({ 0.5f, 0, 0 }, center, forward, right, { { 0, 1, 0 }, false }, aim), "successful miss uses direction");
+        expect(reticle_policy::projectUv(aim, { 0.5f, 10, 0 }, 0.016f, u, v) && approximately(u, 0.5f), "infinity has parallel sightlines");
+        expect(!reticle_policy::buildEyeAim({ 0, 11, 0 }, center, forward, right, hit, aim), "eye in front of the lens rejected");
+        expect(!reticle_policy::buildEyeAim({}, center, forward, right, { { 0, 5, 0 }, true }, aim), "hit before lens rejected");
+        expect(!reticle_policy::buildEyeAim({}, center, forward, right, { { 1, 0, 0 }, false }, aim), "parallel aim rejected");
+        expect(!reticle_policy::buildEyeAim({}, center, forward, right, { { 0, -1, 0 }, false }, aim), "backward aim rejected");
+        expect(!reticle_policy::buildEyeAim({}, center, forward, right, { { std::numeric_limits<float>::quiet_NaN(), 1, 0 }, true }, aim), "nonfinite target rejected");
+        expect(!reticle_policy::buildEyeAim({}, center, {}, right, hit, aim), "missing optic normal rejected");
+        expect(!reticle_policy::projectUv(aim, center, 0, u, v), "zero angular size rejected");
+        // Rotate the whole construction: +X is now forward and -Y is right.
+        expect(reticle_policy::buildEyeAim({ 0, -1, 0 }, { 10, 0, 0 }, { 1, 0, 0 }, { 0, -1, 0 }, { { 1000, 0, 0 }, true }, aim), "rotated optic basis");
+        expect(reticle_policy::projectUv(aim, { 10, -0.99f, 0 }, 0.016f, u, v) && approximately(u, 0.5f), "rotated eye projection");
+    }
+
+    // Independent mirror of the shader's documented constant buffer, checked
+    // against reflection. WARP renders the actual production HLSL below.
+    struct alignas(16) Parameters
+    {
+        XMFLOAT4X4 model;
+        XMFLOAT4X4 cameras[2];
+        XMFLOAT4 adjust[2];
+        XMFLOAT4 eyes[2];
+        XMFLOAT4 forward[2];
+        XMFLOAT4 right[2];
+        XMFLOAT4 up[2];
+        XMFLOAT4 plane;
+        XMFLOAT4 depthRange;
+        XMFLOAT4 tint;
+    };
+    static_assert(sizeof(Parameters) == 400);
+
+    void shaderTests()
+    {
+        ComPtr<ID3DBlob> vsCode, psCode, errors;
+        const auto compile = [&](const char* entry, const char* profile, ComPtr<ID3DBlob>& result) {
+            errors.Reset();
+            const auto hr = D3DCompile(reticle_shaders::source, sizeof(reticle_shaders::source) - 1,
+                "ReticleTest", nullptr, nullptr, entry, profile, D3DCOMPILE_ENABLE_STRICTNESS, 0,
+                result.GetAddressOf(), errors.GetAddressOf());
+            if (FAILED(hr) && errors) std::cerr << static_cast<const char*>(errors->GetBufferPointer());
+            require(hr, "production reticle HLSL must compile");
+        };
+        compile("VSMain", "vs_5_0", vsCode); compile("PSMain", "ps_5_0", psCode);
+        ComPtr<ID3D11ShaderReflection> reflection;
+        require(D3DReflect(psCode->GetBufferPointer(), psCode->GetBufferSize(), IID_PPV_ARGS(reflection.GetAddressOf())), "reflect reticle constants");
+        D3D11_SHADER_BUFFER_DESC reflected{};
+        require(reflection->GetConstantBufferByName("Optic")->GetDesc(&reflected), "constant buffer exists");
+        expect(reflected.Size == sizeof(Parameters), "CPU/HLSL constant buffer extent");
+
+        ComPtr<ID3D11Device> device;
+        ComPtr<ID3D11DeviceContext> context;
+        D3D_FEATURE_LEVEL level{};
+        require(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0,
+            D3D11_SDK_VERSION, device.GetAddressOf(), &level, context.GetAddressOf()), "create WARP device");
+        ComPtr<ID3D11VertexShader> vs;
+        ComPtr<ID3D11PixelShader> ps;
+        require(device->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, vs.GetAddressOf()), "create VS");
+        require(device->CreatePixelShader(psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr, ps.GetAddressOf()), "create PS");
+        D3D11_INPUT_ELEMENT_DESC position{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 };
+        ComPtr<ID3D11InputLayout> layout;
+        require(device->CreateInputLayout(&position, 1, vsCode->GetBufferPointer(), vsCode->GetBufferSize(), layout.GetAddressOf()), "create aperture layout");
+        const std::array<Vec3, 6> aperture{{ { -1,10,-1 }, { -1,10,1 }, { 1,10,1 }, { -1,10,-1 }, { 1,10,1 }, { 1,10,-1 } }};
+        D3D11_BUFFER_DESC buffer{};
+        buffer.ByteWidth = sizeof(aperture); buffer.Usage = D3D11_USAGE_IMMUTABLE; buffer.BindFlags = D3D11_BIND_VERTEX_BUFFER;
+        D3D11_SUBRESOURCE_DATA initial{ aperture.data(), 0, 0 };
+        ComPtr<ID3D11Buffer> vertices, constants;
+        require(device->CreateBuffer(&buffer, &initial, vertices.GetAddressOf()), "create aperture vertices");
+        buffer.ByteWidth = sizeof(Parameters); buffer.Usage = D3D11_USAGE_DEFAULT; buffer.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+        require(device->CreateBuffer(&buffer, nullptr, constants.GetAddressOf()), "create constants");
+        D3D11_TEXTURE2D_DESC description{};
+        description.Width = 512; description.Height = 256; description.MipLevels = 1; description.ArraySize = 1;
+        description.Format = DXGI_FORMAT_R8G8B8A8_UNORM; description.SampleDesc.Count = 1;
+        description.Usage = D3D11_USAGE_DEFAULT; description.BindFlags = D3D11_BIND_RENDER_TARGET;
+        ComPtr<ID3D11Texture2D> output, readback, depthTexture, sourceTexture;
+        ComPtr<ID3D11RenderTargetView> target;
+        require(device->CreateTexture2D(&description, nullptr, output.GetAddressOf()), "create eye atlas");
+        require(device->CreateRenderTargetView(output.Get(), nullptr, target.GetAddressOf()), "create eye view");
+        description.Usage = D3D11_USAGE_STAGING; description.BindFlags = 0; description.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        require(device->CreateTexture2D(&description, nullptr, readback.GetAddressOf()), "create readback");
+        description.Usage = D3D11_USAGE_DEFAULT; description.BindFlags = D3D11_BIND_DEPTH_STENCIL;
+        description.CPUAccessFlags = 0; description.Format = DXGI_FORMAT_D32_FLOAT;
+        require(device->CreateTexture2D(&description, nullptr, depthTexture.GetAddressOf()), "create scene depth");
+        ComPtr<ID3D11DepthStencilView> depthView;
+        require(device->CreateDepthStencilView(depthTexture.Get(), nullptr, depthView.GetAddressOf()), "create scene depth view");
+        description.Width = description.Height = 1; description.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        description.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const std::uint32_t white = 0xFFFFFFFF;
+        initial = { &white, 4, 0 };
+        require(device->CreateTexture2D(&description, &initial, sourceTexture.GetAddressOf()), "create reticle image");
+        ComPtr<ID3D11ShaderResourceView> image;
+        require(device->CreateShaderResourceView(sourceTexture.Get(), nullptr, image.GetAddressOf()), "create reticle image view");
+        D3D11_SAMPLER_DESC samplerDescription{};
+        samplerDescription.Filter = D3D11_FILTER_MIN_MAG_MIP_POINT;
+        samplerDescription.AddressU = samplerDescription.AddressV = samplerDescription.AddressW = D3D11_TEXTURE_ADDRESS_BORDER;
+        samplerDescription.MaxLOD = D3D11_FLOAT32_MAX;
+        ComPtr<ID3D11SamplerState> sampler;
+        require(device->CreateSamplerState(&samplerDescription, sampler.GetAddressOf()), "create image sampler");
+        D3D11_RASTERIZER_DESC rasterDescription{};
+        rasterDescription.FillMode = D3D11_FILL_SOLID; rasterDescription.CullMode = D3D11_CULL_NONE; rasterDescription.DepthClipEnable = TRUE;
+        ComPtr<ID3D11RasterizerState> raster;
+        require(device->CreateRasterizerState(&rasterDescription, raster.GetAddressOf()), "create raster state");
+        D3D11_DEPTH_STENCIL_DESC depthDescription{};
+        depthDescription.DepthEnable = TRUE; depthDescription.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        depthDescription.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+        ComPtr<ID3D11DepthStencilState> depth;
+        require(device->CreateDepthStencilState(&depthDescription, depth.GetAddressOf()), "create depth test");
+        const D3D11_VIEWPORT viewport{ 0,0,512,256,0,1 };
+        context->RSSetViewports(1, &viewport); context->RSSetState(raster.Get());
+        context->OMSetRenderTargets(1, target.GetAddressOf(), depthView.Get());
+        context->OMSetDepthStencilState(depth.Get(), 0);
+        UINT stride = sizeof(Vec3), offset = 0;
+        context->IASetVertexBuffers(0, 1, vertices.GetAddressOf(), &stride, &offset);
+        context->IASetInputLayout(layout.Get()); context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(vs.Get(), nullptr, 0); context->PSSetShader(ps.Get(), nullptr, 0);
+        context->VSSetConstantBuffers(0, 1, constants.GetAddressOf()); context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
+        context->PSSetShaderResources(0, 1, image.GetAddressOf()); context->PSSetSamplers(0, 1, sampler.GetAddressOf());
+
+        const auto render = [&](float rightEyeX, float sceneDepth, bool hit, float minimumDepth = 0.0f, float maximumDepth = 1.0f) {
+            Parameters parameters{};
+            XMStoreFloat4x4(&parameters.model, XMMatrixIdentity());
+            parameters.plane = { 0,1,0,11 }; parameters.tint = { 1,0,0,1 };
+            parameters.depthRange = { minimumDepth, maximumDepth - minimumDepth, 0, 0 };
+            D3D11_VIEWPORT drawViewport = viewport;
+            drawViewport.MinDepth = minimumDepth; drawViewport.MaxDepth = maximumDepth;
+            context->RSSetViewports(1, &drawViewport);
+            for (unsigned e = 0; e < 2; ++e) {
+                const Vec3 eye{ e == 0 ? 0.0f : rightEyeX, 0, 0 };
+                const auto view = XMMatrixLookToLH(XMVectorSet(eye.x, 0, 0, 1), XMVectorSet(0,1,0,0), XMVectorSet(0,0,1,0));
+                const auto projection = XMMatrixPerspectiveFovLH(XM_PIDIV2, 1, 0.1f, 2000);
+                XMStoreFloat4x4(&parameters.cameras[e], XMMatrixMultiply(view, projection));
+                reticle_policy::EyeAim aim{};
+                const bool visible = reticle_policy::buildEyeAim(eye, { 0,10,0 }, { 0,1,0 }, { 1,0,0 },
+                    { hit ? Vec3{ 0,1000,0 } : Vec3{ 0,1,0 }, hit }, aim);
+                parameters.eyes[e] = { eye.x,eye.y,eye.z,visible ? 1.0f : 0.0f };
+                parameters.forward[e] = { aim.forward.x,aim.forward.y,aim.forward.z,0.016f };
+                parameters.right[e] = { aim.right.x,aim.right.y,aim.right.z,0 };
+                parameters.up[e] = { aim.up.x,aim.up.y,aim.up.z,0 };
+                const auto inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&parameters.cameras[e]));
+                const auto recovered = XMVector4Transform(XMVectorSet(0,0,1,0), inverse);
+                expect(std::abs(XMVectorGetX(recovered) / XMVectorGetW(recovered) - eye.x) < 1e-4f, "recover eye from inverse perspective matrix");
+            }
+            context->UpdateSubresource(constants.Get(), 0, nullptr, &parameters, 0, 0);
+            const float black[4]{};
+            context->ClearRenderTargetView(target.Get(), black); context->ClearDepthStencilView(depthView.Get(), D3D11_CLEAR_DEPTH, sceneDepth, 0);
+            context->DrawInstanced(6, 2, 0, 0);
+            context->CopyResource(readback.Get(), output.Get());
+            D3D11_MAPPED_SUBRESOURCE pixels{};
+            require(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &pixels), "read rendered eyes");
+            std::array<unsigned, 2> counts{};
+            for (unsigned y = 0; y < 256; ++y) for (unsigned x = 0; x < 512; ++x) {
+                const auto* row = static_cast<const unsigned char*>(pixels.pData) + y * pixels.RowPitch;
+                if (row[x * 4] != 0) ++counts[x / 256];
+            }
+            context->Unmap(readback.Get(), 0);
+            return counts;
+        };
+        const auto visible = render(0.5f, 1, true);
+        expect(visible[0] > 0 && visible[1] > 0, "both valid eyes see the corrected marker");
+        const auto outside = render(4, 1, true);
+        expect(outside[0] > 0 && outside[1] == 0, "real aperture clips the other eye independently");
+        const auto occluded = render(0.5f, 0.1f, true);
+        expect(occluded[0] == 0 && occluded[1] == 0, "foreground depth occludes the reticle");
+        const auto infinity = render(0.5f, 1, false);
+        expect(infinity[0] > 0 && infinity[1] > 0, "no-hit directional reticle remains visible");
+        const auto compressedDepth = render(0.5f, 0.81f, true, 0.2f, 0.8f);
+        expect(compressedDepth[0] > 0 && compressedDepth[1] > 0, "reticle honors the native viewport depth range");
+    }
+}
+
+int main()
+{
+    try {
+        geometryTests(); shaderTests();
+        std::cout << "Reticle geometry and WARP rendering: " << checks << " checks passed.\n";
+        return 0;
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}
