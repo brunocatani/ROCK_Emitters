@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.4.0)
+set(VERSION 0.4.1)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -84,6 +84,20 @@ configure_file(
   "${BUILD_DIR}/include/Version.h"
   @ONLY)
 
+set(ROCK_EMITTERS_CRASH_CAPTURE_DIRECTORY "" CACHE PATH
+  "Opt-in automatic crash capture output directory; empty disables capture.")
+configure_file("${ROOT_DIR}/cmake/CrashCaptureConfig.h.in"
+  "${BUILD_DIR}/include/CrashCaptureConfig.h" @ONLY)
+add_library(ROCKEmittersCrashCapture STATIC "${SOURCE_DIR}/support/CrashCapture.cpp")
+target_include_directories(ROCKEmittersCrashCapture PUBLIC "${SOURCE_DIR}")
+target_compile_features(ROCKEmittersCrashCapture PUBLIC cxx_std_23)
+target_compile_definitions(ROCKEmittersCrashCapture PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN)
+add_executable(ROCK_Emitters_CrashCapture "${SOURCE_DIR}/support/CrashCaptureHelper.cpp")
+target_include_directories(ROCK_Emitters_CrashCapture PRIVATE "${SOURCE_DIR}")
+target_compile_features(ROCK_Emitters_CrashCapture PRIVATE cxx_std_23)
+target_compile_definitions(ROCK_Emitters_CrashCapture PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(ROCK_Emitters_CrashCapture PRIVATE dbghelp.lib)
+
 add_library(ROCKEmittersCore STATIC
   "${SOURCE_DIR}/runtime/ReticleQualification.cpp"
   "${SOURCE_DIR}/runtime/ReticleQualification.h"
@@ -148,12 +162,14 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 find_package(spdlog CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE
   ROCKEmittersCore
+  ROCKEmittersCrashCapture
   CommonLibF4::CommonLibF4
   spdlog::spdlog
   shell32.lib
   d3d11.lib
   d3dcompiler.lib
 )
+add_dependencies(${PROJECT_NAME} ROCK_Emitters_CrashCapture)
 
 target_precompile_headers(${PROJECT_NAME} PRIVATE "${SOURCE_DIR}/PCH.h")
 target_compile_options(${PROJECT_NAME} PRIVATE
@@ -201,6 +217,9 @@ if(POST_BUILD_COPY_PLUGIN)
       COMMAND ${CMAKE_COMMAND} -E copy
         "$<TARGET_PDB_FILE:${PROJECT_NAME}>"
         "${copy_path}/F4SE/Plugins/"
+      COMMAND ${CMAKE_COMMAND} -E copy
+        "$<TARGET_FILE:ROCK_Emitters_CrashCapture>"
+        "${copy_path}/F4SE/Plugins/"
       COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${ROOT_DIR}/data/mod"
         "${copy_path}"
@@ -215,6 +234,12 @@ option(
   OFF)
 if(BUILD_ROCK_EMITTERS_TESTS)
   enable_testing()
+
+  add_executable(ROCKEmittersCrashCaptureTests "${ROOT_DIR}/tests/CrashCaptureTests.cpp")
+  target_link_libraries(ROCKEmittersCrashCaptureTests PRIVATE ROCKEmittersCrashCapture dbghelp.lib)
+  add_dependencies(ROCKEmittersCrashCaptureTests ROCK_Emitters_CrashCapture)
+  add_test(NAME ROCKEmittersCrashCaptureTests COMMAND "$<TARGET_FILE:ROCKEmittersCrashCaptureTests>"
+    "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests")
 
   add_executable(ROCKEmittersReticleTests "${ROOT_DIR}/tests/ReticleTests.cpp")
   target_compile_features(ROCKEmittersReticleTests PRIVATE cxx_std_23)

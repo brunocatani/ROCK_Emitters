@@ -1,6 +1,8 @@
 #include "PCH.h"
 
 #include "runtime/LaserRuntime.h"
+#include "support/CrashCapture.h"
+#include "CrashCaptureConfig.h"
 
 #include <Windows.h>
 
@@ -20,6 +22,29 @@ namespace
             detail ? detail : "");
         if (written > 0) {
             ::OutputDebugStringA(message);
+        }
+    }
+
+    void startCrashCapture() noexcept
+    {
+        if (!rock_emitters::crash_capture::outputDirectory[0]) return;
+        try {
+            HMODULE module{};
+            wchar_t modulePath[32768]{};
+            const bool resolved = GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                reinterpret_cast<LPCWSTR>(&startCrashCapture), &module) != FALSE;
+            const auto length = resolved ? GetModuleFileNameW(module, modulePath, static_cast<DWORD>(std::size(modulePath))) : 0;
+            if (!length || length >= std::size(modulePath)) {
+                rock_emitters::logger::error("Automatic original-exception capture could not resolve the plugin path: Windows error {}.", GetLastError());
+                return;
+            }
+            const auto helper = std::filesystem::path(modulePath).parent_path() / L"ROCK_Emitters_CrashCapture.exe";
+            const auto result = rock_emitters::crash_capture::start(helper.c_str(), rock_emitters::crash_capture::outputDirectory);
+            if (result) rock_emitters::logger::error("Automatic original-exception capture failed to start: Windows error {}.", result);
+            else rock_emitters::logger::info("Automatic original-exception capture armed; helper={}, output={}", helper.string(), std::filesystem::path(rock_emitters::crash_capture::outputDirectory).string());
+        } catch (...) {
+            // Optional diagnostic setup must never reject the gameplay plugin.
+            reportPluginBoundaryFailure("crash capture startup", nullptr);
         }
     }
 
@@ -130,6 +155,8 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         F4SE::Init(a_f4se, false);
+
+        startCrashCapture();
 
         const auto* messaging = F4SE::GetMessagingInterface();
         if (!messaging ||

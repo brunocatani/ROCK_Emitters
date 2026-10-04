@@ -1,4 +1,5 @@
 #include "PCH.h"
+#include "support/CrashCapture.h"
 
 #include "runtime/LaserRuntime.h"
 #include <Windows.h>
@@ -256,6 +257,7 @@ namespace rock_emitters
         }
 
         if (_weaponGenerationKey != weaponGenerationKey) {
+            crash_capture::weaponChanged(weaponGenerationKey);
             clearOverlay();
             hideHitEffects();
             resetWeaponState();

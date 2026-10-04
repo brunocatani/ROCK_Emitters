@@ -1,0 +1,6 @@
+#pragma once
+
+namespace rock_emitters::crash_capture
+{
+    inline constexpr wchar_t outputDirectory[] = LR"(@ROCK_EMITTERS_CRASH_CAPTURE_DIRECTORY@)";
+}

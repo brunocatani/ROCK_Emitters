@@ -7,6 +7,7 @@
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
 #include "runtime/Fo4VrScene.h"
+#include "support/CrashCapture.h"
 
 #include <DirectXMath.h>
 #include <DirectXPackedVector.h>
@@ -791,9 +792,12 @@ namespace rock_emitters
             const DWORD thread = GetCurrentThreadId();
             DWORD unclaimed = 0;
             if (!s.renderThread.compare_exchange_strong(unclaimed, thread, std::memory_order_acq_rel) && unclaimed != thread) return false;
+            struct ActivityEnd { ~ActivityEnd() { crash_capture::renderActivity(crash_capture::RenderActivity::Idle); } } activityEnd;
+            crash_capture::renderActivity(crash_capture::RenderActivity::Qualification, reinterpret_cast<std::uintptr_t>(reticle));
             s.stage.store(Stage::Resources,std::memory_order_relaxed);
             ComPtr<ID3D11Device> device;context->GetDevice(device.GetAddressOf());
             if (!device || !createResources(device.Get()) || !qualifyOptic(device.Get(),context,optic,sample)) return false;
+            crash_capture::renderActivity(crash_capture::RenderActivity::Drawing, reinterpret_cast<std::uintptr_t>(reticle));
             auto* glass=optic.shapes[s.qualifications[sample.reticleIndex].frame.lensMesh];
             auto& geometry=glass->GetRuntimeData();Constants constants;
             if (!materialTint(reticle,constants) || !fillConstants(optic,sample,constants)) {
@@ -936,7 +940,11 @@ namespace rock_emitters
                 entered = true;
             }
             if (s.renderThread.load(std::memory_order_relaxed)==GetCurrentThreadId() &&
-                s.resetQualification.exchange(false,std::memory_order_acq_rel)) s.qualifications={};
+                s.resetQualification.exchange(false,std::memory_order_acq_rel)) {
+                crash_capture::renderActivity(crash_capture::RenderActivity::QualificationReset);
+                s.qualifications={};
+                crash_capture::renderActivity(crash_capture::RenderActivity::Idle);
+            }
             bool replaced = false;
             try {
                 const auto* nativePass = static_cast<RenderPassPrefix*>(pass);
