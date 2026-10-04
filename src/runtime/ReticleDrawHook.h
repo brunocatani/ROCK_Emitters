@@ -18,6 +18,25 @@ namespace rock_emitters::reticle_draw_hook
     };
     inline constexpr std::size_t displacedBytes = 6;
 
+    // Cached-batch dispatch starts with one complete five-byte shadow-space
+    // save. The native body resumes at push rbp; no relative operand moves.
+    inline constexpr std::array<std::uint8_t, 18> batchEntrySignature{
+        0x48,0x89,0x5C,0x24,0x20, 0x55,0x41,0x54,0x41,0x55,
+        0x41,0x56,0x41,0x57,0x48,0x83,0xEC,0x30
+    };
+    inline constexpr std::size_t batchDisplacedBytes = 5;
+
+    [[nodiscard]] inline std::array<std::uint8_t, 19> batchOriginalThunk(
+        const std::uintptr_t resume) noexcept
+    {
+        std::array<std::uint8_t, 19> bytes{};
+        std::copy_n(batchEntrySignature.begin(), batchDisplacedBytes, bytes.begin());
+        bytes[5] = 0xFF;
+        bytes[6] = 0x25;
+        std::memcpy(bytes.data() + 11, &resume, sizeof(resume));
+        return bytes;
+    }
+
     [[nodiscard]] inline std::array<std::uint8_t, 20> originalThunk(
         const std::uintptr_t resume) noexcept
     {

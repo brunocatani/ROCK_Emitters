@@ -2,6 +2,7 @@
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
 #include "runtime/ReticleFramePublication.h"
+#include "runtime/ReticleBatchRouting.h"
 
 #include <Windows.h>
 #include <DirectXMath.h>
@@ -35,6 +36,53 @@ namespace
     using Probe = std::uint32_t (*)();
     Probe originalProbe{};
     std::uint32_t interceptedProbe() { return originalProbe() + 7; }
+
+    using BatchProbe = std::uint32_t (*)(std::uintptr_t, std::uint8_t, std::uintptr_t);
+    BatchProbe originalBatchProbe{};
+    std::uint32_t interceptedBatchProbe(std::uintptr_t batch, std::uint8_t alpha, std::uintptr_t context)
+    {
+        return originalBatchProbe(batch, alpha, context) + 7;
+    }
+
+    void batchRoutingTests()
+    {
+        const std::array<std::uint32_t, 3> ends{ 4, 7, 10 };
+        // Exhaust every placement of selected passes, including consecutive
+        // matches, group edges, and an entirely uncached/native group.
+        for (std::uint32_t mask = 0; mask < 1024; ++mask) {
+            std::array<unsigned, 10> visits{};
+            unsigned next = 0;
+            bool correct = true;
+            const bool routed = reticle_batch::route(ends, 10,
+                [&](unsigned i) { return (mask & (1u << i)) != 0; },
+                [&](unsigned begin, unsigned end, bool immediate) {
+                    correct = correct && begin == next && begin < end && end <= 10;
+                    for (auto boundary : ends) if (begin < boundary && boundary < end) correct = false;
+                    if (immediate && end != begin + 1) correct = false;
+                    for (unsigned i = begin; i < end; ++i) {
+                        ++visits[i];
+                        correct = correct && immediate == ((mask & (1u << i)) != 0);
+                    }
+                    next = end;
+                });
+            expect(routed == (mask != 0), "only a batch containing the selected reticle is rerouted");
+            expect(correct && next == (mask ? 10u : 0u), "splitting preserves order, groups and each pass's route");
+            for (const auto visitsAtIndex : visits)
+                expect(visitsAtIndex == (mask ? 1u : 0u), "no omitted or duplicated draw around reticle splits");
+        }
+        const auto rejected = [&](std::span<const std::uint32_t> boundaries, std::uint32_t count) {
+            bool touched = false;
+            const auto result = reticle_batch::route(boundaries, count,
+                [&](unsigned) { touched = true; return true; },
+                [&](unsigned, unsigned, bool) { touched = true; });
+            expect(!result && !touched, "invalid/capacity-limited batch stays wholly native before accessing passes");
+        };
+        rejected({}, 0);
+        rejected(ends, 9);
+        rejected(ends, reticle_batch::maximumPackets + 1);
+        const std::array<std::uint32_t, 3> unordered{ 7, 4, 10 }, duplicate{ 4, 4, 10 }, outOfRange{ 4, 11, 10 };
+        rejected(unordered, 10); rejected(duplicate, 10); rejected(outOfRange, 10);
+    }
 
     void publicationTests()
     {
@@ -113,6 +161,30 @@ namespace
         expect(reinterpret_cast<Probe>(code + 256)() == 130, "shared-entry hook preserves tail-JMP return semantics");
         expect(originalProbe() == 123, "original draw thunk remains independently callable");
         originalProbe = nullptr;
+
+        auto* batchCode = code + 512;
+        std::copy_n(reticle_draw_hook::batchEntrySignature.begin(), reticle_draw_hook::batchDisplacedBytes, batchCode);
+        // After the real shadow-space save, return batch + unsigned alpha +
+        // context. This verifies all three arguments survive the entry hook.
+        const std::array<std::uint8_t, 11> batchBody{ 0x8B,0xC1,0x0F,0xB6,0xD2,0x03,0xC2,0x41,0x03,0xC0,0xC3 };
+        std::copy(batchBody.begin(), batchBody.end(), batchCode + reticle_draw_hook::batchDisplacedBytes);
+        const auto batchEntry = reinterpret_cast<BatchProbe>(batchCode);
+        FlushInstructionCache(GetCurrentProcess(), batchCode, 16);
+        expect(batchEntry(3, 5, 11) == 19, "native batch ABI fixture");
+        const auto batchThunk = reticle_draw_hook::batchOriginalThunk(reinterpret_cast<std::uintptr_t>(batchCode + 5));
+        std::copy(batchThunk.begin(), batchThunk.end(), code + 640);
+        originalBatchProbe = reinterpret_cast<BatchProbe>(code + 640);
+        batchCode[0] = 0xE9;
+        const std::int32_t batchDisplacement = 768 - 512 - 5;
+        std::memcpy(batchCode + 1, &batchDisplacement, sizeof(batchDisplacement));
+        code[768] = 0xFF; code[769] = 0x25;
+        std::memset(code + 770, 0, 4);
+        const auto batchReplacement = reinterpret_cast<std::uintptr_t>(&interceptedBatchProbe);
+        std::memcpy(code + 774, &batchReplacement, sizeof(batchReplacement));
+        FlushInstructionCache(GetCurrentProcess(), batchCode, 276);
+        expect(batchEntry(3, 5, 11) == 26, "cached batch entry hook preserves arguments and return stack");
+        expect(originalBatchProbe(7, 255, 13) == 275, "batch original thunk preserves the full native alpha byte");
+        originalBatchProbe = nullptr;
     }
 
     void geometryTests()
@@ -302,8 +374,8 @@ namespace
 int main()
 {
     try {
-        publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
-        std::cout << "Reticle publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
+        batchRoutingTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
+        std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

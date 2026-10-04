@@ -3,6 +3,7 @@
 #include "runtime/ReticleRenderer.h"
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
+#include "runtime/ReticleBatchRouting.h"
 #include "runtime/Fo4VrScene.h"
 
 #include <DirectXMath.h>
@@ -19,13 +20,22 @@ namespace rock_emitters
         using namespace DirectX;
         using Vec3 = reticle_policy::Vec3;
         using DrawPass = void (*)(void*, void*);
+        using DrawBatches = void (*)(void*, std::uint8_t, void*);
+        using RunPass = std::uint8_t (*)(void*, std::uint8_t, void*);
+        using RunPackets = void (*)(void**, std::uint32_t, void*);
+        using ContextAction = void (*)(void*);
         using DrawShape = void (*)(void*, void*, std::uint32_t, std::uint32_t);
         using FirstPersonRoot = RE::NiNode* (*)(RE::PlayerCharacter*, bool);
 
-        // Intercept the common draw entry: normal, skinned and utility paths
-        // use different callers (including tail jumps). Qualify the effect
-        // color pass below; never substitute the reticle into a utility pass.
+        // Cached effect batches bypass the shared geometry draw entry. Split
+        // only the selected effect pass at batch execution, then let native
+        // setup/draw/restore reach the same qualified replacement below.
         constexpr std::uintptr_t kDrawPass = 0x28909C0;
+        constexpr std::uintptr_t kDrawBatches = 0x28AA8D0;
+        constexpr std::uintptr_t kWaitForPackets = 0x28AAD50;
+        constexpr std::uintptr_t kRunPackets = 0x28AAF00;
+        constexpr std::uintptr_t kRunPass = 0x2891040;
+        constexpr std::uintptr_t kRestorePass = 0x2891300;
         constexpr std::uintptr_t kDrawShape = 0x1D8E7C0;
         constexpr std::uintptr_t kFirstPersonRoot = 0xF09300;
         constexpr std::size_t kMaximumParentDepth = 64;
@@ -40,6 +50,21 @@ namespace rock_emitters
         };
         static_assert(offsetof(RenderPassPrefix, shader) == 8);
         static_assert(offsetof(RenderPassPrefix, geometry) == 0x18);
+
+        struct PacketBatchPrefix
+        {
+            void* job;
+            const std::uint32_t* groupEnds;
+            std::byte unused10[8];
+            std::uint32_t groupCount;
+            std::byte unused1C[4];
+            void** packets;
+            std::byte unused28[8];
+            std::uint32_t packetCount;
+        };
+        static_assert(offsetof(PacketBatchPrefix, groupCount) == 0x18);
+        static_assert(offsetof(PacketBatchPrefix, packets) == 0x20);
+        static_assert(offsetof(PacketBatchPrefix, packetCount) == 0x30);
 
         enum class Stage : std::uint32_t
         {
@@ -131,6 +156,8 @@ namespace rock_emitters
             std::atomic_uint64_t reticlePasses{ 0 };
             std::atomic_uint64_t selectedPasses{ 0 };
             std::atomic_uint64_t effectPasses{ 0 };
+            std::atomic_uint64_t packetReroutes{ 0 };
+            std::atomic_uintptr_t rejectedShaderVtable{ 0 };
             ComPtr<ID3DBlob> vertexCode;
             ComPtr<ID3DBlob> pixelCode;
             Resources gpu; // render owner only, no engine scene pointers retained
@@ -139,6 +166,11 @@ namespace rock_emitters
             std::uintptr_t renderer{};
             std::uintptr_t effectShaderVtable{};
             DrawPass original{};
+            DrawBatches originalBatches{};
+            ContextAction waitForPackets{};
+            RunPackets runPackets{};
+            RunPass runPass{};
+            ContextAction restorePass{};
             DrawShape bindShape{};
             FirstPersonRoot firstPerson{};
             std::atomic<DWORD> renderThread{};
@@ -544,6 +576,53 @@ namespace rock_emitters
             return true;
         }
 
+        void batchHook(void* batch, std::uint8_t alphaState, void* context) noexcept
+        {
+            auto& s = state();
+            Sample sample;
+            {
+                std::unique_lock lock(s.sampleMutex, std::try_to_lock);
+                if (!lock.owns_lock()) { s.originalBatches(batch, alphaState, context); return; }
+                sample = s.sample;
+            }
+            if (!sample.reticleWitness || sample.epoch != s.epoch.load(std::memory_order_acquire) ||
+                GetTickCount64() - sample.milliseconds > 100) {
+                s.originalBatches(batch, alphaState, context);
+                return;
+            }
+
+            const auto* nativeBatch = static_cast<PacketBatchPrefix*>(batch);
+            // This is the same engine worker-completion barrier as the native
+            // entry. Borrow arrays only after it returns; retain no pointers.
+            s.waitForPackets(nativeBatch->job);
+            RenderPassPrefix** passes{};
+            if (!nativeBatch->packets || !nativeBatch->groupEnds ||
+                nativeBatch->groupCount > reticle_batch::maximumPackets ||
+                !read(reinterpret_cast<std::uintptr_t>(nativeBatch->job) + 0x3D0, passes) || !passes) {
+                s.originalBatches(batch, alphaState, context);
+                return;
+            }
+            const auto matches = [&](std::uint32_t i) {
+                const auto* pass = passes[i];
+                if (!pass || reinterpret_cast<std::uintptr_t>(pass->geometry) != sample.reticleWitness) return false;
+                std::uintptr_t shaderVtable{};
+                return read(reinterpret_cast<std::uintptr_t>(pass->shader), shaderVtable) && shaderVtable == s.effectShaderVtable;
+            };
+            const auto emit = [&](std::uint32_t begin, std::uint32_t end, bool immediate) {
+                if (!immediate && nativeBatch->packets[begin]) {
+                    // Native cached submission binds its shader set and clears
+                    // the context's immediate technique/material cache itself.
+                    s.runPackets(nativeBatch->packets + begin, end - begin, context);
+                } else {
+                    if (immediate) s.packetReroutes.fetch_add(1, std::memory_order_relaxed);
+                    for (auto i = begin; i < end; ++i) (void)s.runPass(passes[i], alphaState, context);
+                    s.restorePass(context);
+                }
+            };
+            if (!reticle_batch::route({ nativeBatch->groupEnds, nativeBatch->groupCount },
+                nativeBatch->packetCount, matches, emit)) s.originalBatches(batch, alphaState, context);
+        }
+
         void drawHook(void* pass, void* context) noexcept
         {
             auto& s = state();
@@ -579,6 +658,7 @@ namespace rock_emitters
                         std::uintptr_t shaderVtable{};
                         if (!read(reinterpret_cast<std::uintptr_t>(nativePass->shader), shaderVtable) ||
                             shaderVtable != s.effectShaderVtable) {
+                            s.rejectedShaderVtable.store(shaderVtable, std::memory_order_relaxed);
                             s.stage.store(Stage::OtherShader, std::memory_order_relaxed);
                         } else {
                             s.effectPasses.fetch_add(1, std::memory_order_relaxed);
@@ -628,6 +708,18 @@ namespace rock_emitters
                 s.effectShaderVtable == ripAddress(base + 0x28D6BDA, { 0x48, 0x8D, 0x05 });
             std::array<std::uint8_t, reticle_draw_hook::entrySignature.size()> entryBytes{};
             valid = valid && read(base + kDrawPass, entryBytes) && entryBytes == reticle_draw_hook::entrySignature;
+            std::array<std::uint8_t, reticle_draw_hook::batchEntrySignature.size()> batchBytes{};
+            valid = valid && read(base + kDrawBatches, batchBytes) && batchBytes == reticle_draw_hook::batchEntrySignature;
+            const auto hasSignature = [&](std::uintptr_t rva, std::initializer_list<std::uint8_t> expected) {
+                std::array<std::uint8_t, 16> actual{};
+                return expected.size() <= actual.size() && readBytes(base + rva, actual.data(), expected.size()) &&
+                    std::equal(expected.begin(), expected.end(), actual.begin());
+            };
+            valid = valid &&
+                hasSignature(kWaitForPackets, { 0x40,0x56,0x48,0x83,0xEC,0x40,0x33,0xC0 }) &&
+                hasSignature(kRunPackets, { 0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10 }) &&
+                hasSignature(kRunPass, { 0x48,0x89,0x74,0x24,0x20,0x88,0x54,0x24,0x10 }) &&
+                hasSignature(kRestorePass, { 0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0xD9 });
             const std::array<std::uint8_t, 12> expectedRoot{ 0x84,0xD2,0x74,0x08,0x48,0x8B,0x81,0xE8,0x0F,0,0,0xC3 };
             std::array<std::uint8_t, 12> rootBytes{};
             valid = valid && read(base + kFirstPersonRoot, rootBytes) && rootBytes == expectedRoot;
@@ -637,18 +729,29 @@ namespace rock_emitters
                 return false;
             }
             s.bindShape = reinterpret_cast<DrawShape>(base + kDrawShape);
+            s.waitForPackets = reinterpret_cast<ContextAction>(base + kWaitForPackets);
+            s.runPackets = reinterpret_cast<RunPackets>(base + kRunPackets);
+            s.runPass = reinterpret_cast<RunPass>(base + kRunPass);
+            s.restorePass = reinterpret_cast<ContextAction>(base + kRestorePass);
             s.firstPerson = reinterpret_cast<FirstPersonRoot>(base + kFirstPersonRoot);
-            F4SE::AllocTrampoline(64);
+            F4SE::AllocTrampoline(128);
             auto& trampoline = F4SE::GetTrampoline();
             const auto thunk = reticle_draw_hook::originalThunk(base + kDrawPass + reticle_draw_hook::displacedBytes);
             auto* originalCode = trampoline.allocate(thunk.size());
             std::memcpy(originalCode, thunk.data(), thunk.size());
             FlushInstructionCache(GetCurrentProcess(), originalCode, thunk.size());
             s.original = reinterpret_cast<DrawPass>(originalCode);
+            const auto batchThunk = reticle_draw_hook::batchOriginalThunk(base + kDrawBatches + reticle_draw_hook::batchDisplacedBytes);
+            auto* originalBatchCode = trampoline.allocate(batchThunk.size());
+            std::memcpy(originalBatchCode, batchThunk.data(), batchThunk.size());
+            FlushInstructionCache(GetCurrentProcess(), originalBatchCode, batchThunk.size());
+            s.originalBatches = reinterpret_cast<DrawBatches>(originalBatchCode);
             (void)trampoline.write_branch<6>(base + kDrawPass, drawHook);
             FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(base + kDrawPass), 6);
+            (void)trampoline.write_branch<5>(base + kDrawBatches, batchHook);
+            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(base + kDrawBatches), 5);
             s.installed = true;
-            logger::info("Corrected RU556 reticle shared draw hook installed; all caller routes observed, effect color passes only.");
+            logger::info("Corrected RU556 reticle draw and cached-batch hooks installed; selected effect passes use native setup/draw/restore. Effect vtable=0x{:X}.", s.effectShaderVtable);
             return true;
         } catch (const std::exception& error) {
             logger::error("Corrected reticle startup failed: {}", error.what());
@@ -695,11 +798,12 @@ namespace rock_emitters
         auto& s = state();
         const auto stage = s.stage.load(std::memory_order_relaxed);
         const auto now = GetTickCount64();
-        if (stage != s.lastReported && now - s.lastReportTime >= 5000) {
-            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={}.",
+        if ((stage != s.lastReported || s.selectedReticle) && now - s.lastReportTime >= 5000) {
+            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={} packetReroutes={} lastRejectedShader=0x{:X}.",
                 stageName(stage), s.selectedGeneration, s.hookThreads.load(std::memory_order_relaxed),
                 s.reticlePasses.load(std::memory_order_relaxed), s.selectedPasses.load(std::memory_order_relaxed),
-                s.effectPasses.load(std::memory_order_relaxed), s.draws.load(std::memory_order_relaxed));
+                s.effectPasses.load(std::memory_order_relaxed), s.draws.load(std::memory_order_relaxed),
+                s.packetReroutes.load(std::memory_order_relaxed), s.rejectedShaderVtable.load(std::memory_order_relaxed));
             s.lastReported = stage; s.lastReportTime = now;
         }
     }
