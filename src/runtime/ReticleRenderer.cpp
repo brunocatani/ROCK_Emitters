@@ -2,6 +2,7 @@
 
 #include "runtime/ReticleRenderer.h"
 #include "runtime/ReticleShaders.h"
+#include "runtime/ReticleDrawHook.h"
 #include "runtime/Fo4VrScene.h"
 
 #include <DirectXMath.h>
@@ -21,9 +22,9 @@ namespace rock_emitters
         using DrawShape = void (*)(void*, void*, std::uint32_t, std::uint32_t);
         using FirstPersonRoot = RE::NiNode* (*)(RE::PlayerCharacter*, bool);
 
-        // FO4VR 1.2.72: raw caller/callee evidence is recorded in the workspace
-        // 2026-10-03 reticle implementation audit. Patch call sites, not prologs.
-        constexpr std::array<std::uintptr_t, 2> kDrawCalls{ 0x2891B77, 0x2891BF8 };
+        // Intercept the common draw entry: normal, skinned and utility paths
+        // use different callers (including tail jumps). Qualify the effect
+        // color pass below; never substitute the reticle into a utility pass.
         constexpr std::uintptr_t kDrawPass = 0x28909C0;
         constexpr std::uintptr_t kDrawShape = 0x1D8E7C0;
         constexpr std::uintptr_t kFirstPersonRoot = 0xF09300;
@@ -32,15 +33,21 @@ namespace rock_emitters
 
         struct RenderPassPrefix
         {
-            std::byte unused[0x18];
+            std::byte unused0[8];
+            void* shader;
+            std::byte unused1[8];
             RE::BSGeometry* geometry;
         };
+        static_assert(offsetof(RenderPassPrefix, shader) == 8);
         static_assert(offsetof(RenderPassPrefix, geometry) == 0x18);
 
         enum class Stage : std::uint32_t
         {
             Idle, NativeContext, Stereo, Geometry, Resources, Depth, Texture,
-            Drawn, ShaderCompile, HookMismatch, Exception
+            Drawn, ShaderCompile, HookMismatch, Exception,
+            AwaitingPass, SampleBusy, NoSample, SampleInvalidated, SampleStale,
+            WrongReticle, SkeletonChanged, AncestorCulled, ParentLimit,
+            OtherShader, OpticChanged
         };
 
         const char* stageName(Stage stage) noexcept
@@ -57,6 +64,17 @@ namespace rock_emitters
             case Stage::ShaderCompile: return "shader-compile";
             case Stage::HookMismatch: return "hook-signature";
             case Stage::Exception: return "render-exception";
+            case Stage::AwaitingPass: return "awaiting-reticle-pass";
+            case Stage::SampleBusy: return "sample-busy";
+            case Stage::NoSample: return "no-target-sample";
+            case Stage::SampleInvalidated: return "sample-invalidated";
+            case Stage::SampleStale: return "sample-stale";
+            case Stage::WrongReticle: return "different-reticle-instance";
+            case Stage::SkeletonChanged: return "skeleton-changed";
+            case Stage::AncestorCulled: return "ancestor-culled";
+            case Stage::ParentLimit: return "outside-selected-skeleton";
+            case Stage::OtherShader: return "non-effect-pass";
+            case Stage::OpticChanged: return "optic-geometry-changed";
             }
             return "unknown";
         }
@@ -109,12 +127,17 @@ namespace rock_emitters
             std::atomic_uint64_t epoch{ 1 };
             std::atomic<Stage> stage{ Stage::Idle };
             std::atomic_uint64_t draws{ 0 };
+            std::atomic_uint32_t hookThreads{ 0 };
+            std::atomic_uint64_t reticlePasses{ 0 };
+            std::atomic_uint64_t selectedPasses{ 0 };
+            std::atomic_uint64_t effectPasses{ 0 };
             ComPtr<ID3DBlob> vertexCode;
             ComPtr<ID3DBlob> pixelCode;
             Resources gpu; // render owner only, no engine scene pointers retained
             std::uintptr_t contextSlot{};
             std::uintptr_t stereoSlot{};
             std::uintptr_t renderer{};
+            std::uintptr_t effectShaderVtable{};
             DrawPass original{};
             DrawShape bindShape{};
             FirstPersonRoot firstPerson{};
@@ -242,15 +265,27 @@ namespace rock_emitters
 
         bool inCurrentSkeleton(RE::BSGeometry* geometry, const Sample& sample) noexcept
         {
-            if (reinterpret_cast<std::uintptr_t>(geometry) != sample.reticleWitness) return false;
+            auto& s = state();
+            if (reinterpret_cast<std::uintptr_t>(geometry) != sample.reticleWitness) {
+                s.stage.store(Stage::WrongReticle, std::memory_order_relaxed);
+                return false;
+            }
+            s.selectedPasses.fetch_add(1, std::memory_order_relaxed);
             auto* player = RE::PlayerCharacter::GetSingleton();
             auto* root = player ? state().firstPerson(player, true) : nullptr;
-            if (!root || reinterpret_cast<std::uintptr_t>(root) != sample.skeletonWitness) return false;
+            if (!root || reinterpret_cast<std::uintptr_t>(root) != sample.skeletonWitness) {
+                s.stage.store(Stage::SkeletonChanged, std::memory_order_relaxed);
+                return false;
+            }
             auto* node = static_cast<RE::NiAVObject*>(geometry);
             for (std::size_t i = 0; node && i < kMaximumParentDepth; ++i, node = node->parent) {
-                if (node->GetAppCulled()) return false;
+                if (node->GetAppCulled()) {
+                    s.stage.store(Stage::AncestorCulled, std::memory_order_relaxed);
+                    return false;
+                }
                 if (node == root) return true;
             }
+            s.stage.store(Stage::ParentLimit, std::memory_order_relaxed);
             return false;
         }
 
@@ -509,18 +544,47 @@ namespace rock_emitters
         void drawHook(void* pass, void* context) noexcept
         {
             auto& s = state();
+            // One atomic per participating thread, rather than an atomic for
+            // every opaque mesh. Other counters apply only to named reticles.
+            static thread_local bool entered = false;
+            if (!entered) {
+                s.hookThreads.fetch_add(1, std::memory_order_relaxed);
+                entered = true;
+            }
             bool replaced = false;
             try {
-                auto* geometry = static_cast<RenderPassPrefix*>(pass)->geometry;
+                const auto* nativePass = static_cast<RenderPassPrefix*>(pass);
+                auto* geometry = nativePass->geometry;
                 if (geometry && geometry->name.c_str() && std::string_view(geometry->name.c_str()) == "Reticle:0") {
+                    s.reticlePasses.fetch_add(1, std::memory_order_relaxed);
                     Sample sample;
+                    bool copied = false;
                     {
                         std::unique_lock lock(s.sampleMutex, std::try_to_lock);
-                        if (lock.owns_lock()) sample = s.sample;
+                        copied = lock.owns_lock();
+                        if (copied) sample = s.sample;
                     }
-                    if (sample.generation && sample.epoch == s.epoch.load(std::memory_order_acquire) &&
-                        GetTickCount64() - sample.milliseconds <= 100 && inCurrentSkeleton(geometry, sample)) {
-                        if (auto* glass = findGlass(geometry)) replaced = drawCorrected(geometry, glass, sample);
+                    if (!copied) {
+                        s.stage.store(Stage::SampleBusy, std::memory_order_relaxed);
+                    } else if (!sample.generation) {
+                        s.stage.store(Stage::NoSample, std::memory_order_relaxed);
+                    } else if (sample.epoch != s.epoch.load(std::memory_order_acquire)) {
+                        s.stage.store(Stage::SampleInvalidated, std::memory_order_relaxed);
+                    } else if (GetTickCount64() - sample.milliseconds > 100) {
+                        s.stage.store(Stage::SampleStale, std::memory_order_relaxed);
+                    } else if (inCurrentSkeleton(geometry, sample)) {
+                        std::uintptr_t shaderVtable{};
+                        if (!read(reinterpret_cast<std::uintptr_t>(nativePass->shader), shaderVtable) ||
+                            shaderVtable != s.effectShaderVtable) {
+                            s.stage.store(Stage::OtherShader, std::memory_order_relaxed);
+                        } else {
+                            s.effectPasses.fetch_add(1, std::memory_order_relaxed);
+                            if (auto* glass = findGlass(geometry)) {
+                                replaced = drawCorrected(geometry, glass, sample);
+                            } else {
+                                s.stage.store(Stage::OpticChanged, std::memory_order_relaxed);
+                            }
+                        }
                     }
                 }
             } catch (...) {
@@ -556,14 +620,11 @@ namespace rock_emitters
             s.contextSlot = ripAddress(base + 0x1D8E859, { 0x48, 0x8B, 0x15 });
             s.stereoSlot = ripAddress(base + 0x1D8E7DA, { 0x48, 0x8B, 0x1D });
             s.renderer = ripAddress(base + 0x2890DA6, { 0x48, 0x8D, 0x0D });
-            bool valid = s.contextSlot && s.stereoSlot && s.renderer;
-            for (auto rva : kDrawCalls) {
-                std::array<std::uint8_t, 5> bytes{};
-                std::int32_t relative{};
-                valid = valid && read(base + rva, bytes) && bytes[0] == 0xE8;
-                std::memcpy(&relative, bytes.data() + 1, sizeof(relative));
-                valid = valid && base + rva + 5 + relative == base + kDrawPass;
-            }
+            s.effectShaderVtable = ripAddress(base + 0x28CE595, { 0x48, 0x8D, 0x05 });
+            bool valid = s.contextSlot && s.stereoSlot && s.renderer && s.effectShaderVtable &&
+                s.effectShaderVtable == ripAddress(base + 0x28D6BDA, { 0x48, 0x8D, 0x05 });
+            std::array<std::uint8_t, reticle_draw_hook::entrySignature.size()> entryBytes{};
+            valid = valid && read(base + kDrawPass, entryBytes) && entryBytes == reticle_draw_hook::entrySignature;
             const std::array<std::uint8_t, 12> expectedRoot{ 0x84,0xD2,0x74,0x08,0x48,0x8B,0x81,0xE8,0x0F,0,0,0xC3 };
             std::array<std::uint8_t, 12> rootBytes{};
             valid = valid && read(base + kFirstPersonRoot, rootBytes) && rootBytes == expectedRoot;
@@ -572,13 +633,19 @@ namespace rock_emitters
                 logger::error("Corrected reticles disabled: FO4VR native draw signature mismatch.");
                 return false;
             }
-            s.original = reinterpret_cast<DrawPass>(base + kDrawPass);
             s.bindShape = reinterpret_cast<DrawShape>(base + kDrawShape);
             s.firstPerson = reinterpret_cast<FirstPersonRoot>(base + kFirstPersonRoot);
             F4SE::AllocTrampoline(64);
-            for (auto rva : kDrawCalls) F4SE::GetTrampoline().write_call<5>(base + rva, drawHook);
+            auto& trampoline = F4SE::GetTrampoline();
+            const auto thunk = reticle_draw_hook::originalThunk(base + kDrawPass + reticle_draw_hook::displacedBytes);
+            auto* originalCode = trampoline.allocate(thunk.size());
+            std::memcpy(originalCode, thunk.data(), thunk.size());
+            FlushInstructionCache(GetCurrentProcess(), originalCode, thunk.size());
+            s.original = reinterpret_cast<DrawPass>(originalCode);
+            (void)trampoline.write_branch<6>(base + kDrawPass, drawHook);
+            FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(base + kDrawPass), 6);
             s.installed = true;
-            logger::info("Corrected RU556 reticle draw hooks installed; native texture, real glass aperture, separate eyes, scene depth.");
+            logger::info("Corrected RU556 reticle shared draw hook installed; all caller routes observed, effect color passes only.");
             return true;
         } catch (const std::exception& error) {
             logger::error("Corrected reticle startup failed: {}", error.what());
@@ -600,6 +667,7 @@ namespace rock_emitters
             s.selectedGeneration = generation;
             s.selectedSkeleton = skeletonWitness;
             logger::info("Corrected reticle selection generation={} supported={}", generation, s.selectedReticle != 0);
+            if (s.selectedReticle) s.stage.store(Stage::AwaitingPass, std::memory_order_relaxed);
         }
         std::unique_lock lock(s.sampleMutex, std::try_to_lock);
         if (!lock.owns_lock()) { clear(); return; }
@@ -618,7 +686,10 @@ namespace rock_emitters
         const auto stage = s.stage.load(std::memory_order_relaxed);
         const auto now = GetTickCount64();
         if (stage != s.lastReported && now - s.lastReportTime >= 5000) {
-            logger::info("Corrected reticle stage={} draws={}.", stageName(stage), s.draws.load(std::memory_order_relaxed));
+            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={}.",
+                stageName(stage), s.selectedGeneration, s.hookThreads.load(std::memory_order_relaxed),
+                s.reticlePasses.load(std::memory_order_relaxed), s.selectedPasses.load(std::memory_order_relaxed),
+                s.effectPasses.load(std::memory_order_relaxed), s.draws.load(std::memory_order_relaxed));
             s.lastReported = stage; s.lastReportTime = now;
         }
     }

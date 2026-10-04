@@ -1,5 +1,6 @@
 #include "runtime/ReticlePolicy.h"
 #include "runtime/ReticleShaders.h"
+#include "runtime/ReticleDrawHook.h"
 
 #include <Windows.h>
 #include <DirectXMath.h>
@@ -29,6 +30,45 @@ namespace
 
     void require(HRESULT hr, const char* message) { expect(SUCCEEDED(hr), message); }
     bool approximately(float a, float b) { return std::abs(a - b) < 1.0e-5f; }
+
+    using Probe = std::uint32_t (*)();
+    Probe originalProbe{};
+    std::uint32_t interceptedProbe() { return originalProbe() + 7; }
+
+    void drawEntryTests()
+    {
+        struct ExecutableMemory
+        {
+            void* address = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            ~ExecutableMemory() { if (address) VirtualFree(address, 0, MEM_RELEASE); }
+        } memory;
+        expect(memory.address != nullptr, "allocate draw-entry ABI test");
+        auto* code = static_cast<std::uint8_t*>(memory.address);
+        std::copy_n(reticle_draw_hook::entrySignature.begin(), reticle_draw_hook::displacedBytes, code);
+        // Execute the real displaced pushes, return a sentinel, then unwind
+        // all four nonvolatile saves. Both CALL and tail-JMP callers must work.
+        const std::array<std::uint8_t, 11> body{ 0xB8,123,0,0,0, 0x41,0x5E,0x5F,0x5E,0x5D,0xC3 };
+        std::copy(body.begin(), body.end(), code + reticle_draw_hook::displacedBytes);
+        FlushInstructionCache(GetCurrentProcess(), code, 17);
+        const auto entry = reinterpret_cast<Probe>(code);
+        expect(entry() == 123, "native-entry fixture balances its stack");
+        const auto thunk = reticle_draw_hook::originalThunk(reinterpret_cast<std::uintptr_t>(code + reticle_draw_hook::displacedBytes));
+        std::copy(thunk.begin(), thunk.end(), code + 128);
+        originalProbe = reinterpret_cast<Probe>(code + 128);
+        code[0] = 0xFF; code[1] = 0x25;
+        const std::int32_t pointerDisplacement = 64 - 6;
+        std::memcpy(code + 2, &pointerDisplacement, sizeof(pointerDisplacement));
+        const auto replacement = reinterpret_cast<std::uintptr_t>(&interceptedProbe);
+        std::memcpy(code + 64, &replacement, sizeof(replacement));
+        code[256] = 0xE9;
+        const std::int32_t tailDisplacement = -261;
+        std::memcpy(code + 257, &tailDisplacement, sizeof(tailDisplacement));
+        FlushInstructionCache(GetCurrentProcess(), code, 261);
+        expect(entry() == 130, "shared-entry hook handles ordinary CALL callers");
+        expect(reinterpret_cast<Probe>(code + 256)() == 130, "shared-entry hook preserves tail-JMP return semantics");
+        expect(originalProbe() == 123, "original draw thunk remains independently callable");
+        originalProbe = nullptr;
+    }
 
     void geometryTests()
     {
@@ -217,8 +257,8 @@ namespace
 int main()
 {
     try {
-        geometryTests(); shaderTests();
-        std::cout << "Reticle geometry and WARP rendering: " << checks << " checks passed.\n";
+        drawEntryTests(); geometryTests(); shaderTests();
+        std::cout << "Reticle draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
