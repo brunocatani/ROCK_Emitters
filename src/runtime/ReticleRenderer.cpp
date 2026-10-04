@@ -46,6 +46,8 @@ namespace rock_emitters
         constexpr std::uintptr_t kFirstPersonRoot = 0xF09300;
         constexpr std::size_t kMaximumParentDepth = 64;
         constexpr std::size_t kMaximumOpticChildren = 64;
+        constexpr std::uint64_t kReticleShaderFlags=(1ull<<3)|(1ull<<6)|(1ull<<22)|(1ull<<31)|(1ull<<32)|(1ull<<35)|(1ull<<36)|(1ull<<39)|(1ull<<43);
+        constexpr std::uint64_t kLensShaderFlags=kReticleShaderFlags|(1ull<<0)|(1ull<<7)|(1ull<<37);
 
         struct RenderPassPrefix
         {
@@ -162,6 +164,7 @@ namespace rock_emitters
         struct Optic
         {
             RE::NiNode* parent{};
+            RE::NiAVObject* inspectedNode{}; // borrowed only for this call
             std::array<RE::BSTriShape*, qualification::maximumMeshes> shapes{};
             std::array<MeshIdentity, qualification::maximumMeshes> identities{};
             std::size_t count{};
@@ -308,15 +311,24 @@ namespace rock_emitters
                 read(material,table) && table==state().effectMaterialVtable;
         }
 
-        bool collectOptic(RE::BSGeometry* reticle, Optic& optic) noexcept
+        std::string_view nodeName(const RE::NiAVObject* node) noexcept
+        {
+            return node && node->name.c_str() ? std::string_view(node->name.c_str()) : std::string_view{};
+        }
+
+        // A null reason means accepted. Keep each predicate distinct: the
+        // runtime scene may differ from the source NIF or its exported GLB.
+        const char* collectOptic(RE::BSGeometry* reticle, Optic& optic) noexcept
         {
             optic={};
             optic.parent=reticle->parent;
-            if (!optic.parent) return false;
+            optic.inspectedNode=reticle;
+            if (!optic.parent) return "missing-optic-parent";
+            optic.inspectedNode=optic.parent;
             struct Pending { RE::NiAVObject* node; RE::NiTransform parent; };
             std::array<Pending,kMaximumOpticChildren> pending{};
             const auto& children=optic.parent->GetRuntimeData().children;
-            if (children.capacity()>pending.size()) return false;
+            if (children.capacity()>pending.size()) return "parent-child-capacity";
             RE::NiTransform identity{}; identity.scale=1;
             for (std::size_t i=0;i<3;++i) identity.rotate.entry[i][i]=1;
             std::size_t count=0,visited=0,lenses=0,reticles=0;
@@ -326,63 +338,123 @@ namespace rock_emitters
             while(count) {
                 const auto item=pending[--count];
                 auto* node=item.node;
+                optic.inspectedNode=node;
                 if (node->GetAppCulled()) continue;
-                if (++visited>pending.size() || !fo4vr_scene::finiteTransform(node->local) || node->local.scale<=0) return false;
+                if (++visited>pending.size()) return "subtree-node-limit";
+                if (!fo4vr_scene::finiteTransform(node->local) || node->local.scale<=0) return "invalid-local-transform";
                 const auto local=compose(item.parent,node->local);
                 if (auto* branch=node->IsNode()) {
                     const auto& nested=branch->GetRuntimeData().children;
-                    if (nested.capacity()>pending.size()-count) return false;
+                    if (nested.capacity()>pending.size()-count) return "subtree-child-capacity";
                     for (std::uint16_t i=0;i<nested.capacity();++i) if (nested[i]) pending[count++]={nested[i].get(),local};
                     continue;
                 }
                 auto* shape=node->IsTriShape();
-                if (!shape) return false;
+                if (!shape) return "non-triangle-child";
                 const auto& data=shape->GetRuntimeData();
                 const auto& mesh=shape->GetTriShapeRuntimeData();
-                if (data.type!=3 || data.skinInstance || !data.rendererData ||
-                    !data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX) ||
-                    data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_SKINNED) ||
-                    mesh.numVertices<3 || mesh.numVertices>qualification::maximumVertices || !mesh.numTriangles) return false;
+                if (data.type!=3) return "non-static-geometry";
+                if (data.skinInstance) return "skinned-geometry";
+                if (!data.rendererData) return "missing-renderer-data";
+                if (!data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_VERTEX)) return "missing-position";
+                if (data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_SKINNED)) return "skinned-vertex-format";
+                if (mesh.numVertices<3 || mesh.numVertices>qualification::maximumVertices) return "vertex-count";
+                if (!mesh.numTriangles) return "empty-triangles";
                 totalTriangles+=mesh.numTriangles;
-                if (totalTriangles>qualification::maximumTriangles) return false;
+                if (totalTriangles>qualification::maximumTriangles) return "triangle-budget";
                 const auto property=reinterpret_cast<std::uintptr_t>(data.properties[1].get());
                 std::uint64_t flags{}; std::uintptr_t material{};
                 std::uint16_t alpha{};
-                if (!plausible(property) || !read(property+0x30,flags) || !read(property+0x58,material) || !plausible(material)) return false;
-                if (data.properties[0] && !read(reinterpret_cast<std::uintptr_t>(data.properties[0].get())+0x28,alpha)) return false;
+                if (!plausible(property) || !read(property+0x30,flags)) return "shader-property-read";
+                if (!read(property+0x58,material) || !plausible(material)) return "material-read";
+                if (data.properties[0] && !read(reinterpret_cast<std::uintptr_t>(data.properties[0].get())+0x28,alpha)) return "alpha-property-read";
                 const auto role=shapeRole(shape);
                 std::size_t index{};
                 if (role==qualification::Role::Reticle) {
-                    if (shape!=reticle || ++reticles!=1 || !effectMaterial(shape,material) ||
-                        !data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV) || data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_COLORS)) return false;
-                    // Only a single base-texture effect is reproducible here.
+                    if (shape!=reticle || ++reticles!=1) return "multiple-reticles";
+                    if (!effectMaterial(shape,material)) return "reticle-material-type";
+                    if (!data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV)) return "reticle-uv-missing";
+                    if (data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_COLORS)) return "reticle-vertex-colour";
                     // Falloff is the original angular collimation we replace.
-                    constexpr std::uint64_t allowed=(1ull<<3)|(1ull<<6)|(1ull<<22)|(1ull<<31)|(1ull<<32)|(1ull<<35)|(1ull<<36)|(1ull<<39)|(1ull<<43);
-                    if (flags & ~allowed) return false;
+                    if (flags & ~kReticleShaderFlags) return "reticle-shader-flags";
                     index=0;
                 } else if (role==qualification::Role::Lens) {
-                    if (++lenses!=1 || !effectMaterial(shape,material) ||
-                        !data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV)) return false;
-                    constexpr std::uint64_t lensAllowed=(1ull<<0)|(1ull<<3)|(1ull<<6)|(1ull<<7)|(1ull<<22)|(1ull<<31)|(1ull<<32)|(1ull<<35)|(1ull<<36)|(1ull<<37)|(1ull<<39)|(1ull<<43);
-                    if (flags & ~lensAllowed) return false;
+                    if (++lenses!=1) return "multiple-lenses";
+                    if (!effectMaterial(shape,material)) return "lens-material-type";
+                    if (!data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV)) return "lens-uv-missing";
+                    if (flags & ~kLensShaderFlags) return "lens-shader-flags";
                     index=1;
                 } else {
-                    // Treat every other surface as a potential solid obstruction,
-                    // even alpha masks. A physical ring can pass; a texture-only
-                    // hole cannot. Their native draws are never replaced.
-                    if (optic.count==optic.shapes.size()) return false;
+                    // Other surfaces, including alpha masks, remain potential
+                    // solid obstructions. Their native draws are never replaced.
+                    if (optic.count==optic.shapes.size()) return "mesh-budget";
                     index=optic.count++;
                 }
                 if (index<2) {
                     const auto source=(alpha>>1)&15, destination=(alpha>>5)&15;
-                    if (!(alpha&1) || (alpha&0x200) || source!=6 || (destination!=0 && destination!=7) || !(flags&(1ull<<31))) return false;
+                    if (!(alpha&1)) return "alpha-blending-disabled";
+                    if (alpha&0x200) return "alpha-test";
+                    if (source!=6) return "blend-source";
+                    if (destination!=0 && destination!=7) return "blend-destination";
+                    if (!(flags&(1ull<<31))) return "depth-test-disabled";
                 }
                 optic.shapes[index]=shape;
                 optic.identities[index]={reinterpret_cast<std::uintptr_t>(shape),reinterpret_cast<std::uintptr_t>(data.rendererData),
                     material,data.vertexDesc.desc,flags,mesh.numTriangles,mesh.numVertices,alpha,local};
             }
-            return reticles==1 && lenses==1 && optic.count>2 &&
-                ((optic.identities[0].flags ^ optic.identities[1].flags)&(1ull<<36))==0;
+            optic.inspectedNode=optic.parent;
+            if (reticles!=1) return "reticle-count";
+            if (lenses!=1) return "lens-count";
+            if (optic.count<=2) return "missing-surrounding-geometry";
+            if ((optic.identities[0].flags ^ optic.identities[1].flags)&(1ull<<36)) return "different-face-culling";
+            return nullptr;
+        }
+
+        void reportOpticStructure(RE::BSGeometry* reticle, const Optic& optic, const Sample& sample, const char* reason)
+        {
+            const auto base=REL::Module::get().base();
+            const auto relative=[&](std::uintptr_t p) { return p>=base ? p-base : 0; };
+            logger::info("Generic reticle qualification generation={} result={} node='{}' parent='{}' reticle='{}' material='{}' expectedEffectMaterialRva=0x{:X} (native draw retained).",
+                sample.generation,reason,nodeName(optic.inspectedNode),nodeName(optic.parent),nodeName(reticle),materialName(reticle),relative(state().effectMaterialVtable));
+            // One bounded value snapshot per rejected generation, while the
+            // render call owns the live objects. No pointers are retained.
+            std::array<RE::NiAVObject*,kMaximumOpticChildren> pending{};
+            pending[0]=optic.parent ? static_cast<RE::NiAVObject*>(optic.parent) : reticle;
+            std::size_t count=1,visited=0;
+            while (count && visited<pending.size()) {
+                auto* node=pending[--count];++visited;
+                if (auto* branch=node->IsNode()) {
+                    const auto& children=branch->GetRuntimeData().children;
+                    logger::info("Optic structure node='{}' culled={} childSlots={} localScale={:.6f} finiteTransform={}",nodeName(node),node->GetAppCulled(),children.capacity(),node->local.scale,fo4vr_scene::finiteTransform(node->local));
+                    if (children.capacity()>pending.size()-count) {logger::info("Optic structure snapshot truncated: child capacity.");break;}
+                    for (std::uint16_t i=0;i<children.capacity();++i) if (children[i]) pending[count++]=children[i].get();
+                    continue;
+                }
+                auto* shape=node->IsTriShape();
+                if (!shape) {logger::info("Optic structure node='{}' culled={} triangleShape=false",nodeName(node),node->GetAppCulled());continue;}
+                const auto& data=shape->GetRuntimeData();const auto& mesh=shape->GetTriShapeRuntimeData();
+                const auto property=reinterpret_cast<std::uintptr_t>(data.properties[1].get());
+                std::uint64_t flags{};std::uint16_t alpha{};float propertyAlpha{};
+                std::uintptr_t material{},table{},effectData{},alphaTable{};
+                const bool propertyRead=plausible(property) && read(property+0x30,flags) && read(property+0x58,material) && read(property+0x28,propertyAlpha) && read(property+0x50,effectData);
+                const bool materialRead=plausible(material) && read(material,table);
+                const auto alphaProperty=reinterpret_cast<std::uintptr_t>(data.properties[0].get());
+                const bool alphaRead=!alphaProperty || (plausible(alphaProperty) && read(alphaProperty+0x28,alpha) && read(alphaProperty,alphaTable));
+                const auto role=shapeRole(shape);
+                const auto unsupported=role==qualification::Role::Reticle ? flags&~kReticleShaderFlags : role==qualification::Role::Lens ? flags&~kLensShaderFlags : 0;
+                logger::info("Optic structure mesh='{}' role={} culled={} type={} skin={} renderer={} vertices={} triangles={} descriptor=0x{:X} localScale={:.6f} finiteTransform={}",
+                    nodeName(node),role==qualification::Role::Reticle?"reticle":role==qualification::Role::Lens?"lens":"other",node->GetAppCulled(),data.type,bool(data.skinInstance),data.rendererData!=nullptr,mesh.numVertices,mesh.numTriangles,data.vertexDesc.desc,node->local.scale,fo4vr_scene::finiteTransform(node->local));
+                logger::info("Optic material mesh='{}' path='{}' reads(property/material/alpha)={}/{}/{} flags=0x{:016X} unsupportedFlags=0x{:016X} alphaFlags=0x{:04X} blend={}->{} test={} propertyAlpha={:.6f} effectData={} materialVtableRva=0x{:X} alphaVtableRva=0x{:X}",
+                    nodeName(node),materialName(shape),propertyRead,materialRead,alphaRead,flags,unsupported,alpha,(alpha>>1)&15,(alpha>>5)&15,(alpha&0x200)!=0,propertyAlpha,effectData!=0,relative(table),relative(alphaTable));
+                if (materialRead && table==state().effectMaterialVtable) {
+                    std::array<float,4> uv{},rgba{};float emission{};std::uintptr_t texture{},textureData{},view{};
+                    const bool valuesRead=read(material+0x0C,uv) && read(material+0x38,rgba) && read(material+0x74,emission);
+                    const bool textureRead=read(material+0x48,texture) && plausible(texture) && read(texture+0x38,textureData) && plausible(textureData) && read(textureData,view) && plausible(view);
+                    logger::info("Optic effect mesh='{}' valuesRead={} uv=({:.6f},{:.6f},{:.6f},{:.6f}) rgba=({:.6f},{:.6f},{:.6f},{:.6f}) emission={:.6f} sourceTextureReady={}",
+                        nodeName(node),valuesRead,uv[0],uv[1],uv[2],uv[3],rgba[0],rgba[1],rgba[2],rgba[3],emission,textureRead);
+                }
+            }
+            if (count) logger::info("Optic structure snapshot truncated: node limit.");
         }
 
         bool inCurrentSkeleton(RE::BSGeometry* geometry, const Sample& sample) noexcept
@@ -921,12 +993,12 @@ namespace rock_emitters
                         } else {
                             s.effectPasses.fetch_add(1, std::memory_order_relaxed);
                             Optic optic;
-                            if (collectOptic(geometry, optic)) {
+                            if (const auto* rejection=collectOptic(geometry, optic); !rejection) {
                                 replaced = drawCorrected(geometry, optic, sample);
                             } else {
                                 s.stage.store(Stage::OpticChanged, std::memory_order_relaxed);
                                 if (s.rejectedOpticGeneration.exchange(sample.generation,std::memory_order_relaxed)!=sample.generation)
-                                    logger::info("Generic reticle qualification generation={} result=unsupported-or-ambiguous-structure reticle='{}' material='{}' (native draw retained).",sample.generation,geometry->name.c_str(),materialName(geometry));
+                                    reportOpticStructure(geometry,optic,sample,rejection);
                             }
                         }
                     }
