@@ -5,8 +5,8 @@
 #include "runtime/ReticleBatchRouting.h"
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
-#include "runtime/ReticleLensProbe.h"
 #include <fstream>
+#include <string>
 #include <vector>
 
 #include <Windows.h>
@@ -92,17 +92,9 @@ namespace
     void qualificationTests()
     {
         namespace q=reticle_qualification;
-        // Exact live 0.3.1 EOTech snapshot, 2026-10-04 17:43:55. Its material,
-        // blend, layout and UV checks were valid; only RGB falloff was rejected.
-        constexpr std::uint64_t capturedReticleFlags=0x0000008080000140;
-        constexpr std::uint64_t capturedLensFlags=0x0000008080000080;
-        expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags)==0,"native RGB plus alpha reticle falloff qualifies");
-        expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags & ~0x40ull)==0,"RGB-only falloff uses the same replaced optical path");
-        expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags & ~0x100ull)==0,"previous alpha-only reticles remain accepted");
-        expect(q::unsupportedShaderFlags(q::Role::Lens,capturedLensFlags)==0,"captured lens acceptance is unchanged");
-        expect(q::unsupportedShaderFlags(q::Role::Lens,capturedLensFlags|0x100)==0x100,"reticle repair does not broaden lens shaders");
-        for (const std::uint64_t unsupported:{0x10ull,0x20ull,0x80ull,0x8000ull})
-            expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags|unsupported)==unsupported,"unhandled palette, environment and refraction features remain rejected");
+        expect(q::role("TritiumDot002:0","","textures/Weapons/10mmPistol/10mmCircleReticle_d.dds")==q::Role::Reticle,"inline-material reticle is recognized by its source texture");
+        expect(q::role("TritiumDot005:0","","textures/Effects/GlowSpotLinear.dds")==q::Role::Other,"decorative glow is not mistaken for the reticle");
+        expect(q::role("ScopeFade:0","Materials/Scope/LensFadeEffect.bgem")==q::Role::Other,"fade mask is not the physical aperture");
         expect(q::role("CrossHairMesh", "Materials/NewWeapon/Unknown.bgem")==q::Role::Reticle,"unseen mod reticle role uses geometry semantics");
         expect(q::role("OpticWindow", "Materials/FutureRelease/LensBlue.bgem")==q::Role::Lens,"unseen lens material basename accepted");
         expect(q::role("Housing", "Materials/Lenses/OpticBody.bgsm")==q::Role::Other,"folder names must not classify a lens");
@@ -113,18 +105,29 @@ namespace
         for(auto& v:lens) {v.position.y=0;v.position.x*=2;v.position.z*=2;}
         for(auto& v:wall) {v.position.y=3;v.position.x+=4;}
         std::array<std::uint16_t,6> indices{0,1,2,0,2,3};
-        std::array<q::Mesh,3> meshes{{{reticle,indices,true},{lens,indices,true},{wall,indices,true}}};
+        std::array<q::Mesh,3> meshes{{{reticle,indices,true,false,false},{lens,indices,true,true,false},{wall,indices,true,false,true}}};
         q::Frame frame;
         expect(q::qualify(meshes,frame)==q::Result::Ready,"generic clear physical optic qualifies");
         expect(approximately(frame.forward.y,1)&&approximately(frame.aspect,1),"geometry derives the optical frame");
+        const std::array<q::Vertex,5> noisy{reticle[0],reticle[1],reticle[2],reticle[3],q::Vertex{{-.999f,10,-.999f},.0001f,.9999f}};
+        const std::array<std::uint16_t,9> fan{0,4,1,1,2,3,0,1,3};
+        auto quantized=meshes;quantized[0]={noisy,fan,true,false,false};
+        expect(q::qualify(quantized,frame)==q::Result::Ready && std::abs(frame.reticleCenter.x)<.001f,"small quantized fan triangles do not distort the fitted reticle frame");
         for(auto& v:wall) v.position.x-=4;
         expect(q::qualify(meshes,frame)==q::Result::Closed,"solid rear card must remain vanilla");
         for(auto& v:wall) v.position.x+=4;
-        lens[0].position.y=10;
-        expect(q::qualify(meshes,frame)==q::Result::LensShape,"thick or combined lenses require authored review");
-        lens[0].position.y=0;
+        auto front=lens;for(auto& v:front) v.position.y=5;
+        std::array<q::Mesh,4> layered{meshes[0],q::Mesh{front,indices,true,true,false},meshes[2],meshes[1]};
+        expect(q::qualify(layered,frame)==q::Result::Ready && frame.lensMesh==3,"multiple front/rear glass layers select the rear aperture");
+        layered[3].occluder=true;
+        expect(q::qualify(layered,frame)==q::Result::Ready,"glass surfaces do not reject another glass layer");
+        for(auto& v:wall) v.position.x-=4;
+        meshes[2].occluder=false;
+        expect(q::qualify(meshes,frame)==q::Result::Ready,"transparent overlay geometry relies on native depth instead of a false solid obstruction");
+        meshes[2].occluder=true;
+        for(auto& v:wall) v.position.x+=4;
         reticle[0].u=.25f;
-        expect(q::qualify(meshes,frame)==q::Result::ReticleMapping,"non-affine or atlas texture mapping stays native");
+        expect(q::qualify(meshes,frame)==q::Result::ReticleMapping,"non-affine mapping cannot reconstruct an optical frame");
         reticle[0].u=0;
         indices[0]=100;
         expect(q::qualify(meshes,frame)==q::Result::InvalidMesh,"corrupt index rejected before dereference");
@@ -136,8 +139,10 @@ namespace
         for(auto* vertices:{&reticle,&lens,&wall}) for(auto& v:*vertices) {
             const auto p=v.position;v.position={p.y,-p.x,p.z};
         }
-        expect(q::qualify(meshes,frame)==q::Result::Ready && approximately(frame.forward.x,1),"qualification is independent of model axes");
-        expect(q::qualify(std::span(meshes).first(2),frame)==q::Result::InvalidMesh,"unhoused decorative glass is not an optic");
+        expect(q::qualify(meshes,frame,{1,0,0})==q::Result::Ready && approximately(frame.forward.x,1),"qualification is independent of model axes");
+        expect(q::qualify(std::span(meshes).first(2),frame,{1,0,0})==q::Result::Ready,"a reticle and lens need not have an immediate housing sibling");
+        for (auto& v:reticle) v.v=1-v.v;
+        expect(q::qualify(meshes,frame,{1,0,0})==q::Result::Ready && frame.uvBounds[3]<0,"mirrored reticle UVs preserve viewing direction and reverse sampling");
     }
 
     // Optional tool-exported geometry probe. The production policy consumes
@@ -147,18 +152,20 @@ namespace
     {
         namespace q=reticle_qualification;
         std::ifstream input(path);
-        unsigned count{};input>>count;
+        unsigned count{};std::string header;input>>header;const bool explicitRoles=header=="optic-v2";
+        if (explicitRoles) input>>count;else count=static_cast<unsigned>(std::stoul(header));
         if (!input || count>q::maximumMeshes) return 2;
         std::vector<std::vector<q::Vertex>> vertices(count);
         std::vector<std::vector<std::uint16_t>> indices(count);
         std::vector<q::Mesh> meshes(count);
         for(unsigned m=0;m<count;++m) {
-            unsigned v{},i{},sided{};input>>v>>i>>sided;
+            unsigned v{},i{},sided{},lens{},occluder{};input>>v>>i>>sided;
+            if (explicitRoles) input>>lens>>occluder;
             if(v>q::maximumVertices || i>q::maximumTriangles*3) return 2;
             vertices[m].resize(v);indices[m].resize(i);
             for(auto& p:vertices[m]) input>>p.position.x>>p.position.y>>p.position.z>>p.u>>p.v;
             for(auto& index:indices[m]) {unsigned n{};input>>n;index=static_cast<std::uint16_t>(n);}
-            meshes[m]={vertices[m],indices[m],sided!=0};
+            meshes[m]={vertices[m],indices[m],sided!=0,explicitRoles ? lens!=0 : m==1,explicitRoles ? occluder!=0 : m>1};
         }
         if(!input) return 2;
         q::Frame frame;const auto result=q::qualify(meshes,frame);
@@ -312,8 +319,9 @@ namespace
         XMFLOAT4 plane;
         XMFLOAT4 depthRange;
         XMFLOAT4 tint;
+        XMFLOAT4 uvTransform;
     };
-    static_assert(sizeof(Parameters) == 400);
+    static_assert(sizeof(Parameters) == 416);
 
     void shaderTests()
     {
@@ -401,11 +409,11 @@ namespace
         context->VSSetConstantBuffers(0, 1, constants.GetAddressOf()); context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
         context->PSSetShaderResources(0, 1, image.GetAddressOf()); context->PSSetSamplers(0, 1, sampler.GetAddressOf());
 
-        const auto render = [&](float rightEyeX, float sceneDepth, bool hit, float minimumDepth = 0.0f, float maximumDepth = 1.0f) {
+        const auto render = [&](float rightEyeX, float sceneDepth, bool hit, float minimumDepth = 0.0f, float maximumDepth = 1.0f, float cutoff = 0, float uvOffset = 0) {
             Parameters parameters{};
             XMStoreFloat4x4(&parameters.model, XMMatrixIdentity());
-            parameters.plane = { 0,1,0,11 }; parameters.tint = { 1,0,0,1 };
-            parameters.depthRange = { minimumDepth, maximumDepth - minimumDepth, 0, 0 };
+            parameters.plane = { 0,1,0,11 }; parameters.tint = { 1,0,0,1 };parameters.uvTransform={uvOffset,0,1,1};
+            parameters.depthRange = { minimumDepth, maximumDepth - minimumDepth, cutoff, 0 };
             D3D11_VIEWPORT drawViewport = viewport;
             drawViewport.MinDepth = minimumDepth; drawViewport.MaxDepth = maximumDepth;
             context->RSSetViewports(1, &drawViewport);
@@ -458,38 +466,10 @@ namespace
         expect(status==ReticleMeshReadback::Poll::Ready && copied,"readback preserves offset and data without retaining a mapped pointer");
         meshCopy.reset();
         expect(meshCopy.inspect(context.Get(),[](const std::byte*){return true;})==ReticleMeshReadback::Poll::Failed,"cancelled qualification has no readback");
-        ComPtr<ID3DBlob> probeCode;
-        require(D3DCompile(ReticleLensProbe::source,sizeof(ReticleLensProbe::source)-1,"LensProbeTest",nullptr,nullptr,
-            "CSMain","cs_5_0",D3DCOMPILE_ENABLE_STRICTNESS,0,probeCode.GetAddressOf(),errors.ReleaseAndGetAddressOf()),"compile actual lens qualification shader");
-        ReticleLensProbe probe;
-        expect(probe.initialize(device.Get(),probeCode->GetBufferPointer(),probeCode->GetBufferSize()),"initialize lens qualification resources");
-        reticle_qualification::Frame lensFrame{};lensFrame.lensSamples=1;lensFrame.lensUv[0]={.5f,.5f};
-        const auto sampleLens=[&](ID3D11ShaderResourceView* texture) {
-            ReticleMeshReadback result;
-            context->CSSetShaderResources(0,1,image.GetAddressOf()); // an existing native compute binding
-            expect(probe.begin(device.Get(),context.Get(),texture,lensFrame,result),"queue actual texture alpha probe");
-            ComPtr<ID3D11ShaderResourceView> restored;
-            context->CSGetShaderResources(0,1,restored.GetAddressOf());
-            expect(restored.Get()==image.Get(),"lens probe restores the previous compute resource");
-            context->Flush();
-            float alpha=-1;ReticleMeshReadback::Poll polled{};
-            for(unsigned i=0;i<1000;++i) {
-                polled=result.inspect(context.Get(),[&](const std::byte* bytes){std::memcpy(&alpha,bytes,4);return true;});
-                if(polled!=ReticleMeshReadback::Poll::Pending) break;
-                Sleep(1);
-            }
-            expect(polled==ReticleMeshReadback::Poll::Ready,"read actual GPU lens alpha");
-            return alpha;
-        };
-        const float opaque=sampleLens(image.Get());
-        expect(!ReticleLensProbe::transmissive(opaque,1),"opaque rear image remains native even on glass geometry");
-        expect(ReticleLensProbe::transmissive(opaque,.25f),"material alpha can establish transmission");
-        const std::uint32_t transparent=0x20FFFFFF;
-        initial={&transparent,4,0};ComPtr<ID3D11Texture2D> transparentTexture;ComPtr<ID3D11ShaderResourceView> transparentView;
-        require(device->CreateTexture2D(&description,&initial,transparentTexture.GetAddressOf()),"create alpha-textured lens");
-        require(device->CreateShaderResourceView(transparentTexture.Get(),nullptr,transparentView.GetAddressOf()),"create alpha lens view");
-        expect(ReticleLensProbe::transmissive(sampleLens(transparentView.Get()),1),"transparent texture passes even with material alpha one");
-        expect(!ReticleLensProbe::transmissive(std::numeric_limits<float>::quiet_NaN(),1),"unknown texture alpha fails closed");
+        const auto clippedAlpha=render(.5f,1,true,0,1,1.01f);
+        expect(clippedAlpha[0]==0 && clippedAlpha[1]==0,"native alpha cutoff reaches the replacement shader");
+        const auto shiftedTexture=render(.5f,1,true,0,1,0,2);
+        expect(shiftedTexture[0]==0 && shiftedTexture[1]==0,"authored UV offset reaches texture sampling");
         const auto visible = render(0.5f, 1, true);
         expect(visible[0] > 0 && visible[1] > 0, "both valid eyes see the corrected marker");
         const auto outside = render(4, 1, true);

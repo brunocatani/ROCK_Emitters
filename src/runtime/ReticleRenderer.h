@@ -16,7 +16,7 @@ namespace rock_emitters
         static bool start() noexcept;
         [[nodiscard]] static ReticleFramePublication beginFrame() noexcept;
         static void publish(ReticleFramePublication& frame, std::uint64_t weaponGeneration,
-            const reticle_policy::Target& target) noexcept;
+            const reticle_policy::Target& target, const reticle_policy::Vec3& boreDirection) noexcept;
         static void clear() noexcept;
         static void report() noexcept;
     };

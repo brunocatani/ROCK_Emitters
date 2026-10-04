@@ -419,7 +419,7 @@ namespace rock_emitters
         const auto* ui=RE::UI::GetSingleton();
         if (settings.correctedReticles && ui && !ui->GetMenuOpen(RE::BSFixedString{"ScopeMenu"})) {
             ReticleRenderer::publish(reticleFrame, weaponGenerationKey,
-                { raycast.hit != 0 ? hitPoint : ray.direction, raycast.hit != 0 });
+                { raycast.hit != 0 ? hitPoint : ray.direction, raycast.hit != 0 }, ray.direction);
         }
         const auto normalFlag =
             static_cast<std::uint32_t>(

@@ -14,6 +14,7 @@ cbuffer Optic : register(b0) {
     float4 depthPlane;
     float4 depthRange;
     float4 tint;
+    float4 uvTransform;
 };
 Texture2D reticle : register(t0);
 SamplerState reticleSampler : register(s0);
@@ -49,8 +50,8 @@ PixelOutput PSMain(PixelInput input) {
     float2 uv = float2(dot(ray, aimRight[e].xyz) / aimRight[e].w, -dot(ray, aimUp[e].xyz));
     uv = 0.5 + uv / (forwardDistance * aimForward[e].w * 2);
     clip(min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y)));
-    float4 color = reticle.Sample(reticleSampler, uv) * tint;
-    clip(color.a - 0.001);
+    float4 color = reticle.Sample(reticleSampler, uvTransform.xy+uv*uvTransform.zw) * tint;
+    clip(color.a - max(0.001,depthRange.z));
     // The authored reticle plane lies beyond the tube's front aperture. Use
     // its depth along this eye ray so the entire housing can occlude the
     // symbol, while coverage still comes from the actual rear glass mesh.
