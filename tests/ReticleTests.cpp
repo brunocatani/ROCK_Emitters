@@ -92,6 +92,17 @@ namespace
     void qualificationTests()
     {
         namespace q=reticle_qualification;
+        // Exact live 0.3.1 EOTech snapshot, 2026-10-04 17:43:55. Its material,
+        // blend, layout and UV checks were valid; only RGB falloff was rejected.
+        constexpr std::uint64_t capturedReticleFlags=0x0000008080000140;
+        constexpr std::uint64_t capturedLensFlags=0x0000008080000080;
+        expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags)==0,"native RGB plus alpha reticle falloff qualifies");
+        expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags & ~0x40ull)==0,"RGB-only falloff uses the same replaced optical path");
+        expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags & ~0x100ull)==0,"previous alpha-only reticles remain accepted");
+        expect(q::unsupportedShaderFlags(q::Role::Lens,capturedLensFlags)==0,"captured lens acceptance is unchanged");
+        expect(q::unsupportedShaderFlags(q::Role::Lens,capturedLensFlags|0x100)==0x100,"reticle repair does not broaden lens shaders");
+        for (const std::uint64_t unsupported:{0x10ull,0x20ull,0x80ull,0x8000ull})
+            expect(q::unsupportedShaderFlags(q::Role::Reticle,capturedReticleFlags|unsupported)==unsupported,"unhandled palette, environment and refraction features remain rejected");
         expect(q::role("CrossHairMesh", "Materials/NewWeapon/Unknown.bgem")==q::Role::Reticle,"unseen mod reticle role uses geometry semantics");
         expect(q::role("OpticWindow", "Materials/FutureRelease/LensBlue.bgem")==q::Role::Lens,"unseen lens material basename accepted");
         expect(q::role("Housing", "Materials/Lenses/OpticBody.bgsm")==q::Role::Other,"folder names must not classify a lens");

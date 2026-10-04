@@ -46,8 +46,6 @@ namespace rock_emitters
         constexpr std::uintptr_t kFirstPersonRoot = 0xF09300;
         constexpr std::size_t kMaximumParentDepth = 64;
         constexpr std::size_t kMaximumOpticChildren = 64;
-        constexpr std::uint64_t kReticleShaderFlags=(1ull<<3)|(1ull<<6)|(1ull<<22)|(1ull<<31)|(1ull<<32)|(1ull<<35)|(1ull<<36)|(1ull<<39)|(1ull<<43);
-        constexpr std::uint64_t kLensShaderFlags=kReticleShaderFlags|(1ull<<0)|(1ull<<7)|(1ull<<37);
 
         struct RenderPassPrefix
         {
@@ -376,13 +374,13 @@ namespace rock_emitters
                     if (!data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV)) return "reticle-uv-missing";
                     if (data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_COLORS)) return "reticle-vertex-colour";
                     // Falloff is the original angular collimation we replace.
-                    if (flags & ~kReticleShaderFlags) return "reticle-shader-flags";
+                    if (qualification::unsupportedShaderFlags(role,flags)) return "reticle-shader-flags";
                     index=0;
                 } else if (role==qualification::Role::Lens) {
                     if (++lenses!=1) return "multiple-lenses";
                     if (!effectMaterial(shape,material)) return "lens-material-type";
                     if (!data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV)) return "lens-uv-missing";
-                    if (flags & ~kLensShaderFlags) return "lens-shader-flags";
+                    if (qualification::unsupportedShaderFlags(role,flags)) return "lens-shader-flags";
                     index=1;
                 } else {
                     // Other surfaces, including alpha masks, remain potential
@@ -441,7 +439,7 @@ namespace rock_emitters
                 const auto alphaProperty=reinterpret_cast<std::uintptr_t>(data.properties[0].get());
                 const bool alphaRead=!alphaProperty || (plausible(alphaProperty) && read(alphaProperty+0x28,alpha) && read(alphaProperty,alphaTable));
                 const auto role=shapeRole(shape);
-                const auto unsupported=role==qualification::Role::Reticle ? flags&~kReticleShaderFlags : role==qualification::Role::Lens ? flags&~kLensShaderFlags : 0;
+                const auto unsupported=qualification::unsupportedShaderFlags(role,flags);
                 logger::info("Optic structure mesh='{}' role={} culled={} type={} skin={} renderer={} vertices={} triangles={} descriptor=0x{:X} localScale={:.6f} finiteTransform={}",
                     nodeName(node),role==qualification::Role::Reticle?"reticle":role==qualification::Role::Lens?"lens":"other",node->GetAppCulled(),data.type,bool(data.skinInstance),data.rendererData!=nullptr,mesh.numVertices,mesh.numTriangles,data.vertexDesc.desc,node->local.scale,fo4vr_scene::finiteTransform(node->local));
                 logger::info("Optic material mesh='{}' path='{}' reads(property/material/alpha)={}/{}/{} flags=0x{:016X} unsupportedFlags=0x{:016X} alphaFlags=0x{:04X} blend={}->{} test={} propertyAlpha={:.6f} effectData={} materialVtableRva=0x{:X} alphaVtableRva=0x{:X}",
