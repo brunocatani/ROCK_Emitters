@@ -170,6 +170,7 @@ namespace rock_emitters
 
     void LaserRuntime::resetWeaponState() noexcept
     {
+        ReticleRenderer::clear();
         _weaponGenerationKey = 0;
         _weaponDiagnosticMask = 0;
         _lastRaycastResult = -1;
@@ -204,7 +205,7 @@ namespace rock_emitters
     void LaserRuntime::processFrame(
         const rock::api::core::SnapshotV1& snapshot)
     {
-        ReticleRenderer::clear();
+        auto reticleFrame = ReticleRenderer::beginFrame();
         ReticleRenderer::report();
         const auto* api = _rock.diagnostics();
         const auto ownerToken = _rock.owner();
@@ -416,7 +417,7 @@ namespace rock_emitters
 
         const auto hitPoint = toVector(raycast.hitPointGame);
         if (settings.correctedReticles) {
-            ReticleRenderer::publish(weaponGenerationKey,
+            ReticleRenderer::publish(reticleFrame, weaponGenerationKey,
                 { raycast.hit != 0 ? hitPoint : ray.direction, raycast.hit != 0 });
         }
         const auto normalFlag =

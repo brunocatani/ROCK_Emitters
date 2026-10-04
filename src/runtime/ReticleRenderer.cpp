@@ -534,7 +534,10 @@ namespace rock_emitters
             context->PSSetSamplers(0, 1, s.gpu.sampler.GetAddressOf());
             context->OMSetBlendState(s.gpu.blend.Get(), nullptr, 0xFFFFFFFF);
             context->OMSetDepthStencilState(s.gpu.depth.Get(), saved.stencil);
-            if (sample.epoch != s.epoch.load(std::memory_order_acquire)) return false;
+            if (sample.epoch != s.epoch.load(std::memory_order_acquire)) {
+                s.stage.store(Stage::SampleInvalidated, std::memory_order_relaxed);
+                return false;
+            }
             context->DrawIndexedInstanced(glass->GetTriShapeRuntimeData().numTriangles * 3, 2, 0, 0, 0);
             s.draws.fetch_add(1, std::memory_order_relaxed);
             s.stage.store(Stage::Drawn, std::memory_order_relaxed);
@@ -655,10 +658,16 @@ namespace rock_emitters
         return false;
     }
 
-    void ReticleRenderer::publish(std::uint64_t generation, const reticle_policy::Target& target) noexcept
+    ReticleFramePublication ReticleRenderer::beginFrame() noexcept
+    {
+        return ReticleFramePublication{ state().epoch };
+    }
+
+    void ReticleRenderer::publish(ReticleFramePublication& frame,
+        std::uint64_t generation, const reticle_policy::Target& target) noexcept
     {
         auto& s = state();
-        if (!s.installed) return;
+        if (!s.installed || !frame.current()) return;
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* root = player ? s.firstPerson(player, true) : nullptr;
         const auto skeletonWitness = reinterpret_cast<std::uintptr_t>(root);
@@ -670,9 +679,10 @@ namespace rock_emitters
             if (s.selectedReticle) s.stage.store(Stage::AwaitingPass, std::memory_order_relaxed);
         }
         std::unique_lock lock(s.sampleMutex, std::try_to_lock);
-        if (!lock.owns_lock()) { clear(); return; }
-        s.sample = { target, root && s.selectedReticle ? generation : 0, s.epoch.load(std::memory_order_acquire),
+        if (!lock.owns_lock() || !root || !s.selectedReticle || !frame.current()) return;
+        s.sample = { target, generation, frame.epoch(),
             GetTickCount64(), skeletonWitness, s.selectedReticle };
+        (void)frame.accept();
     }
 
     void ReticleRenderer::clear() noexcept

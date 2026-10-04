@@ -1,6 +1,7 @@
 #pragma once
 
 #include "runtime/ReticlePolicy.h"
+#include "runtime/ReticleFramePublication.h"
 
 #include <cstdint>
 
@@ -13,7 +14,8 @@ namespace rock_emitters
     {
     public:
         static bool start() noexcept;
-        static void publish(std::uint64_t weaponGeneration,
+        [[nodiscard]] static ReticleFramePublication beginFrame() noexcept;
+        static void publish(ReticleFramePublication& frame, std::uint64_t weaponGeneration,
             const reticle_policy::Target& target) noexcept;
         static void clear() noexcept;
         static void report() noexcept;

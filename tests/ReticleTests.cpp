@@ -1,6 +1,7 @@
 #include "runtime/ReticlePolicy.h"
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
+#include "runtime/ReticleFramePublication.h"
 
 #include <Windows.h>
 #include <DirectXMath.h>
@@ -34,6 +35,50 @@ namespace
     using Probe = std::uint32_t (*)();
     Probe originalProbe{};
     std::uint32_t interceptedProbe() { return originalProbe() + 7; }
+
+    void publicationTests()
+    {
+        std::atomic_uint64_t epoch{ 1 };
+        std::uint64_t publishedEpoch{};
+        {
+            ReticleFramePublication frame{ epoch };
+            publishedEpoch = frame.epoch();
+            expect(frame.accept(), "first coherent target can be published");
+        }
+        for (unsigned i = 0; i < 3; ++i) {
+            ReticleFramePublication next{ epoch };
+            // Render interleaves here while the next ray query is in progress.
+            expect(publishedEpoch == epoch.load(), "preparing the next frame must preserve the current render sample");
+            expect(next.current(), "ordinary frame refresh is not lifecycle cancellation");
+            publishedEpoch = next.epoch();
+            expect(next.accept(), "successful refresh keeps the publication epoch");
+        }
+        expect(publishedEpoch == epoch.load(), "completed successful frames leave the sample usable");
+        {
+            ReticleFramePublication failed{ epoch };
+            expect(publishedEpoch == epoch.load(), "in-flight query does not revoke the last coherent target");
+            // Query failed/menu blocked/feature disabled: leave without publishing.
+        }
+        expect(publishedEpoch != epoch.load(), "a failed callback revokes old render data on exit");
+        {
+            ReticleFramePublication cancelled{ epoch };
+            epoch.fetch_add(1); // preload or weapon/world transition
+            expect(!cancelled.current(), "lifecycle clear cancels an in-flight publication");
+            expect(!cancelled.accept(), "cancelled work cannot adopt the new epoch and resurrect stale aim");
+        }
+        {
+            ReticleFramePublication nextSession{ epoch };
+            publishedEpoch = nextSession.epoch();
+            expect(nextSession.accept(), "a fresh lifecycle sample can resume correction");
+        }
+        expect(publishedEpoch == epoch.load(), "fresh lifecycle sample remains valid after callback exit");
+        {
+            ReticleFramePublication frame{ epoch };
+            expect(frame.accept(), "publish immediately before concurrent clear");
+            epoch.fetch_add(1);
+        }
+        expect(publishedEpoch != epoch.load(), "a later clear still revokes an accepted sample");
+    }
 
     void drawEntryTests()
     {
@@ -257,8 +302,8 @@ namespace
 int main()
 {
     try {
-        drawEntryTests(); geometryTests(); shaderTests();
-        std::cout << "Reticle draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
+        publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
+        std::cout << "Reticle publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
