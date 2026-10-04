@@ -18,10 +18,28 @@ namespace
         __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { return true; }
         return false;
     }
+    __declspec(noinline) bool invalidVirtualRelease(void* object)
+    {
+        __try {
+            auto** table = *static_cast<void***>(object);
+            reinterpret_cast<void (*)(void*)>(table[2])(object);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) { return true; }
+        return false;
+    }
     bool ignoredRead()
     {
-        __try { return *reinterpret_cast<volatile int*>(4) == 1; }
-        __except (EXCEPTION_EXECUTE_HANDLER) { return true; }
+        // A guarded read outside the executable/D3D modules must not consume
+        // capture. The two-instruction fixture lives in its own RX allocation.
+        auto* code = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        if (!code) return false;
+        constexpr unsigned char readAndReturn[]{0x8B,0x01,0xC3}; // mov eax,[rcx]; ret
+        memcpy(code, readAndReturn, sizeof(readAndReturn));
+        DWORD previous{};
+        if (!VirtualProtect(code, 4096, PAGE_EXECUTE_READ, &previous)) { VirtualFree(code, 0, MEM_RELEASE); return false; }
+        FlushInstructionCache(GetCurrentProcess(), code, sizeof(readAndReturn));
+        const bool caught = invalidExecute(code, reinterpret_cast<void*>(4));
+        VirtualFree(code, 0, MEM_RELEASE);
+        return caught;
     }
     bool require(bool condition, const char* message)
     {
@@ -33,7 +51,7 @@ namespace
 int wmain(int argc, wchar_t** argv)
 {
     using namespace rock_emitters::crash_capture;
-    if (argc == 4 && (std::wstring_view(argv[1]) == L"--child" || std::wstring_view(argv[1]) == L"--clean")) {
+    if (argc == 4 && (std::wstring_view(argv[1]) == L"--child" || std::wstring_view(argv[1]) == L"--read" || std::wstring_view(argv[1]) == L"--clean")) {
         if (start(L"F:\\no-such-emitters-capture.exe", argv[3]) == ERROR_SUCCESS) return 10;
         if (start(argv[2], argv[3]) != ERROR_SUCCESS) return 11;
         if (std::wstring_view(argv[1]) == L"--clean") return 0;
@@ -42,17 +60,20 @@ int wmain(int argc, wchar_t** argv)
         if (!ignoredRead()) return 12;
         auto* memory = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         if (!memory) return 13;
-        memcpy(memory, sentinel.data(), sentinel.size());
-        const bool caught = invalidExecute(memory, memory);
+        // The vtable pointer is null; payload bytes after it prove that the
+        // object survives in the dump even though the virtual call cannot run.
+        memcpy(static_cast<char*>(memory)+8, sentinel.data(), sentinel.size());
+        const bool caught = std::wstring_view(argv[1]) == L"--read" ? invalidVirtualRelease(memory) : invalidExecute(memory, memory);
         VirtualFree(memory, 0, MEM_RELEASE);
         return caught ? 0 : 14;
     }
-    if (argc != 3) return 1;
-    const auto output = std::filesystem::path(argv[2]) / std::to_wstring(GetTickCount64());
+    const bool readTest = argc == 4 && std::wstring_view(argv[3]) == L"--read-test";
+    if (argc != 3 && !readTest) return 1;
+    const auto output = std::filesystem::path(argv[2]) / (std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     std::filesystem::create_directories(output);
     wchar_t self[32768]{};
     GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
-    std::wstring command = L"\"" + std::wstring(self) + L"\" --child \"" + argv[1] + L"\" \"" + output.wstring() + L"\"";
+    std::wstring command = L"\"" + std::wstring(self) + (readTest ? L"\" --read \"" : L"\" --child \"") + argv[1] + L"\" \"" + output.wstring() + L"\"";
     STARTUPINFOW startup{sizeof(startup)}; PROCESS_INFORMATION process{};
     if (!require(CreateProcessW(self, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != FALSE, "Cannot launch capture test child")) return 2;
     CloseHandle(process.hThread);
@@ -75,16 +96,17 @@ int wmain(int argc, wchar_t** argv)
     const auto* exception = static_cast<const MINIDUMP_EXCEPTION_STREAM*>(stream);
     const auto* context = reinterpret_cast<const CONTEXT*>(bytes.data() + exception->ThreadContext.Rva);
     if (!require(exception->ExceptionRecord.ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
-        exception->ExceptionRecord.ExceptionInformation[0] == 8 &&
-        context->Rip == exception->ExceptionRecord.ExceptionAddress && context->Rcx == context->Rip,
+        exception->ExceptionRecord.ExceptionInformation[0] == (readTest ? 0u : 8u) &&
+        context->Rip == exception->ExceptionRecord.ExceptionAddress &&
+        (readTest ? exception->ExceptionRecord.ExceptionInformation[1] == 0x10 : context->Rcx == context->Rip),
         "Dump context describes capture code instead of the actual invalid call")) return 7;
     if (!require(MiniDumpReadDumpStream(bytes.data(), MemoryListStream, &directory, &stream, &size) != FALSE, "Dump lacks private heap memory")) return 8;
     const auto* memory = static_cast<const MINIDUMP_MEMORY_LIST*>(stream);
     bool found = false;
     for (ULONG i = 0; i < memory->NumberOfMemoryRanges; ++i) {
         const auto& range = memory->MemoryRanges[i];
-        if (context->Rcx >= range.StartOfMemoryRange && context->Rcx + sentinel.size() <= range.StartOfMemoryRange + range.Memory.DataSize) {
-            found = memcmp(bytes.data()+range.Memory.Rva+context->Rcx-range.StartOfMemoryRange, sentinel.data(), sentinel.size()) == 0;
+        if (context->Rcx >= range.StartOfMemoryRange && context->Rcx + 8 + sentinel.size() <= range.StartOfMemoryRange + range.Memory.DataSize) {
+            found = memcmp(bytes.data()+range.Memory.Rva+context->Rcx+8-range.StartOfMemoryRange, sentinel.data(), sentinel.size()) == 0;
         }
     }
     if (!require(found, "Original register-referenced heap object was not captured")) return 9;

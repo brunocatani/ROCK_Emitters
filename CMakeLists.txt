@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.4.1)
+set(VERSION 0.4.2)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -240,6 +240,8 @@ if(BUILD_ROCK_EMITTERS_TESTS)
   add_dependencies(ROCKEmittersCrashCaptureTests ROCK_Emitters_CrashCapture)
   add_test(NAME ROCKEmittersCrashCaptureTests COMMAND "$<TARGET_FILE:ROCKEmittersCrashCaptureTests>"
     "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests")
+  add_test(NAME ROCKEmittersCleanupReadCaptureTests COMMAND "$<TARGET_FILE:ROCKEmittersCrashCaptureTests>"
+    "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests" --read-test)
 
   add_executable(ROCKEmittersReticleTests "${ROOT_DIR}/tests/ReticleTests.cpp")
   target_compile_features(ROCKEmittersReticleTests PRIVATE cxx_std_23)

@@ -17,7 +17,7 @@ namespace rock_emitters::crash_capture
         {
             Shared* shared{};
             HANDLE mapping{}, requested{}, completed{}, helper{};
-            HMODULE d3d{};
+            HMODULE d3d{}, executable{};
         };
         Capture capture;
         std::atomic<Shared*> published{};
@@ -28,13 +28,16 @@ namespace rock_emitters::crash_capture
             if (!shared || !pointers || !pointers->ExceptionRecord || !pointers->ContextRecord) return EXCEPTION_CONTINUE_SEARCH;
             const auto& record = *pointers->ExceptionRecord;
             if (record.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || record.NumberParameters < 2) return EXCEPTION_CONTINUE_SEARCH;
-            // Capture the observed invalid function calls and D3D11 faults.
-            // Normal guarded reads elsewhere must not consume the session's
-            // capture or stall gameplay. This is first-chance evidence, not
-            // a claim that every matching exception is unhandled.
+            // A broken virtual call can fault while reading its vtable, while
+            // fetching the call target, or while executing that target. Capture
+            // all read/write/execute AVs in the game and D3D11, plus execute AVs
+            // elsewhere. Filtering on execute alone missed the native cleanup
+            // worker's null-vtable read at Fallout4VR+1DD4E83.
+            // Guarded reads in other DLLs remain outside this first-chance scope.
             MEMORY_BASIC_INFORMATION memory{};
-            const bool inD3d = capture.d3d && VirtualQuery(record.ExceptionAddress, &memory, sizeof(memory)) && memory.AllocationBase == capture.d3d;
-            if (record.ExceptionInformation[0] != 8 && !inD3d) return EXCEPTION_CONTINUE_SEARCH;
+            const bool inNativeModule = VirtualQuery(record.ExceptionAddress, &memory, sizeof(memory)) &&
+                (memory.AllocationBase == capture.executable || (capture.d3d && memory.AllocationBase == capture.d3d));
+            if (record.ExceptionInformation[0] != 8 && !inNativeModule) return EXCEPTION_CONTINUE_SEARCH;
             if (InterlockedCompareExchange(&shared->claimed, 1, 0)) return EXCEPTION_CONTINUE_SEARCH;
             if (WaitForSingleObject(capture.helper, 0) != WAIT_TIMEOUT) return EXCEPTION_CONTINUE_SEARCH;
             shared->threadId = GetCurrentThreadId();
@@ -110,6 +113,7 @@ namespace rock_emitters::crash_capture
             cleanup(); return error;
         }
         pending.d3d = GetModuleHandleW(L"d3d11.dll");
+        pending.executable = GetModuleHandleW(nullptr);
         capture = pending;
         published.store(pending.shared, std::memory_order_release);
         if (!AddVectoredExceptionHandler(1, onException)) {
