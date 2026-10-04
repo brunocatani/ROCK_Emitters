@@ -19,7 +19,8 @@ namespace rock_emitters
             if (!source || !bytes || bytes > 1024 * 1024) return false;
             D3D11_BUFFER_DESC original{};
             source->GetDesc(&original);
-            if (original.Usage==D3D11_USAGE_DYNAMIC || (original.CPUAccessFlags&D3D11_CPU_ACCESS_WRITE)) return false;
+            // Snapshot the already-bound native buffer. A dynamic allocation
+            // is valid too; usage is not evidence of skinned/deforming geometry.
             if (offset > original.ByteWidth || bytes > original.ByteWidth-offset) return false;
             D3D11_BUFFER_DESC desc{};
             desc.ByteWidth=bytes; desc.Usage=D3D11_USAGE_STAGING;

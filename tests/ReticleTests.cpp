@@ -466,6 +466,17 @@ namespace
         expect(status==ReticleMeshReadback::Poll::Ready && copied,"readback preserves offset and data without retaining a mapped pointer");
         meshCopy.reset();
         expect(meshCopy.inspect(context.Get(),[](const std::byte*){return true;})==ReticleMeshReadback::Poll::Failed,"cancelled qualification has no readback");
+        sampleDesc.Usage=D3D11_USAGE_DYNAMIC;sampleDesc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;
+        require(device->CreateBuffer(&sampleDesc,&sampleData,sampleBuffer.ReleaseAndGetAddressOf()),"create native-style dynamic vertex allocation");
+        expect(meshCopy.begin(device.Get(),context.Get(),sampleBuffer.Get(),4,8),"dynamic buffer usage does not reject otherwise static geometry");
+        context->Flush();copied=false;
+        for(unsigned attempt=0;attempt<1000;++attempt) {
+            status=meshCopy.inspect(context.Get(),[&](const std::byte* bytes) {std::array<std::uint32_t,2> got{};std::memcpy(got.data(),bytes,8);copied=got==std::array<std::uint32_t,2>{22,33};return true;});
+            if(status!=ReticleMeshReadback::Poll::Pending) break;
+            Sleep(1);
+        }
+        expect(status==ReticleMeshReadback::Poll::Ready && copied,"dynamic allocation copy preserves the native vertex subrange");
+        meshCopy.reset();
         const auto clippedAlpha=render(.5f,1,true,0,1,1.01f);
         expect(clippedAlpha[0]==0 && clippedAlpha[1]==0,"native alpha cutoff reaches the replacement shader");
         const auto shiftedTexture=render(.5f,1,true,0,1,0,2);

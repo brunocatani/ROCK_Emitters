@@ -52,9 +52,8 @@ PixelOutput PSMain(PixelInput input) {
     clip(min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y)));
     float4 color = reticle.Sample(reticleSampler, uvTransform.xy+uv*uvTransform.zw) * tint;
     clip(color.a - max(0.001,depthRange.z));
-    // The authored reticle plane lies beyond the tube's front aperture. Use
-    // its depth along this eye ray so the entire housing can occlude the
-    // symbol, while coverage still comes from the actual rear glass mesh.
+    // Use the far end of the optic along this eye ray so the entire housing
+    // can occlude the symbol. Coverage comes from the actual rear glass mesh.
     float planeDenominator = dot(ray, depthPlane.xyz);
     clip(planeDenominator - 0.000001);
     float t = (depthPlane.w - dot(eye[e].xyz, depthPlane.xyz)) / planeDenominator;
