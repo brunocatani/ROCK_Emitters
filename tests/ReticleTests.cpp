@@ -3,6 +3,11 @@
 #include "runtime/ReticleDrawHook.h"
 #include "runtime/ReticleFramePublication.h"
 #include "runtime/ReticleBatchRouting.h"
+#include "runtime/ReticleQualification.h"
+#include "runtime/ReticleMeshReadback.h"
+#include "runtime/ReticleLensProbe.h"
+#include <fstream>
+#include <vector>
 
 #include <Windows.h>
 #include <DirectXMath.h>
@@ -82,6 +87,72 @@ namespace
         rejected(ends, reticle_batch::maximumPackets + 1);
         const std::array<std::uint32_t, 3> unordered{ 7, 4, 10 }, duplicate{ 4, 4, 10 }, outOfRange{ 4, 11, 10 };
         rejected(unordered, 10); rejected(duplicate, 10); rejected(outOfRange, 10);
+    }
+
+    void qualificationTests()
+    {
+        namespace q=reticle_qualification;
+        expect(q::role("CrossHairMesh", "Materials/NewWeapon/Unknown.bgem")==q::Role::Reticle,"unseen mod reticle role uses geometry semantics");
+        expect(q::role("OpticWindow", "Materials/FutureRelease/LensBlue.bgem")==q::Role::Lens,"unseen lens material basename accepted");
+        expect(q::role("Housing", "Materials/Lenses/OpticBody.bgsm")==q::Role::Other,"folder names must not classify a lens");
+        expect(q::role("Flashlight", "Materials/Gun/Light.bgsm")==q::Role::Other,"an emitter is not automatically a reticle");
+        expect(q::role("Glass", "Reticle.bgem")==q::Role::Other,"conflicting role evidence stays unknown");
+        std::array<q::Vertex,4> reticle{{{{-1,10,-1},0,1},{{1,10,-1},1,1},{{1,10,1},1,0},{{-1,10,1},0,0}}};
+        auto lens=reticle,wall=reticle;
+        for(auto& v:lens) {v.position.y=0;v.position.x*=2;v.position.z*=2;}
+        for(auto& v:wall) {v.position.y=3;v.position.x+=4;}
+        std::array<std::uint16_t,6> indices{0,1,2,0,2,3};
+        std::array<q::Mesh,3> meshes{{{reticle,indices,true},{lens,indices,true},{wall,indices,true}}};
+        q::Frame frame;
+        expect(q::qualify(meshes,frame)==q::Result::Ready,"generic clear physical optic qualifies");
+        expect(approximately(frame.forward.y,1)&&approximately(frame.aspect,1),"geometry derives the optical frame");
+        for(auto& v:wall) v.position.x-=4;
+        expect(q::qualify(meshes,frame)==q::Result::Closed,"solid rear card must remain vanilla");
+        for(auto& v:wall) v.position.x+=4;
+        lens[0].position.y=10;
+        expect(q::qualify(meshes,frame)==q::Result::LensShape,"thick or combined lenses require authored review");
+        lens[0].position.y=0;
+        reticle[0].u=.25f;
+        expect(q::qualify(meshes,frame)==q::Result::ReticleMapping,"non-affine or atlas texture mapping stays native");
+        reticle[0].u=0;
+        indices[0]=100;
+        expect(q::qualify(meshes,frame)==q::Result::InvalidMesh,"corrupt index rejected before dereference");
+        indices[0]=0;
+        lens[0].position.x=std::numeric_limits<float>::quiet_NaN();
+        expect(q::qualify(meshes,frame)==q::Result::InvalidMesh,"nonfinite mesh fails closed");
+        lens[0].position.x=-2;
+        // Apply a rigid rotation that changes which local axis faces forward.
+        for(auto* vertices:{&reticle,&lens,&wall}) for(auto& v:*vertices) {
+            const auto p=v.position;v.position={p.y,-p.x,p.z};
+        }
+        expect(q::qualify(meshes,frame)==q::Result::Ready && approximately(frame.forward.x,1),"qualification is independent of model axes");
+        expect(q::qualify(std::span(meshes).first(2),frame)==q::Result::InvalidMesh,"unhoused decorative glass is not an optic");
+    }
+
+    // Optional tool-exported geometry probe. The production policy consumes
+    // the same values decoded from live GPU buffers; no mod list is compiled
+    // into the plugin or this test executable.
+    int fixtureProbe(const char* path)
+    {
+        namespace q=reticle_qualification;
+        std::ifstream input(path);
+        unsigned count{};input>>count;
+        if (!input || count>q::maximumMeshes) return 2;
+        std::vector<std::vector<q::Vertex>> vertices(count);
+        std::vector<std::vector<std::uint16_t>> indices(count);
+        std::vector<q::Mesh> meshes(count);
+        for(unsigned m=0;m<count;++m) {
+            unsigned v{},i{},sided{};input>>v>>i>>sided;
+            if(v>q::maximumVertices || i>q::maximumTriangles*3) return 2;
+            vertices[m].resize(v);indices[m].resize(i);
+            for(auto& p:vertices[m]) input>>p.position.x>>p.position.y>>p.position.z>>p.u>>p.v;
+            for(auto& index:indices[m]) {unsigned n{};input>>n;index=static_cast<std::uint16_t>(n);}
+            meshes[m]={vertices[m],indices[m],sided!=0};
+        }
+        if(!input) return 2;
+        q::Frame frame;const auto result=q::qualify(meshes,frame);
+        std::cout<<q::name(result)<<'\n';
+        return 0;
     }
 
     void publicationTests()
@@ -337,7 +408,7 @@ namespace
                     { hit ? Vec3{ 0,1000,0 } : Vec3{ 0,1,0 }, hit }, aim);
                 parameters.eyes[e] = { eye.x,eye.y,eye.z,visible ? 1.0f : 0.0f };
                 parameters.forward[e] = { aim.forward.x,aim.forward.y,aim.forward.z,0.016f };
-                parameters.right[e] = { aim.right.x,aim.right.y,aim.right.z,0 };
+                parameters.right[e] = { aim.right.x,aim.right.y,aim.right.z,1 };
                 parameters.up[e] = { aim.up.x,aim.up.y,aim.up.z,0 };
                 const auto inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&parameters.cameras[e]));
                 const auto recovered = XMVector4Transform(XMVectorSet(0,0,1,0), inverse);
@@ -358,6 +429,56 @@ namespace
             context->Unmap(readback.Get(), 0);
             return counts;
         };
+        // Exercise the actual asynchronous buffer-copy helper on a subrange.
+        ReticleMeshReadback meshCopy;
+        std::array<std::uint32_t,4> values{11,22,33,44};
+        D3D11_BUFFER_DESC sampleDesc{};sampleDesc.ByteWidth=sizeof(values);sampleDesc.Usage=D3D11_USAGE_DEFAULT;sampleDesc.BindFlags=D3D11_BIND_VERTEX_BUFFER;
+        D3D11_SUBRESOURCE_DATA sampleData{values.data(),0,0};ComPtr<ID3D11Buffer> sampleBuffer;
+        require(device->CreateBuffer(&sampleDesc,&sampleData,sampleBuffer.GetAddressOf()),"create readback source");
+        expect(!meshCopy.begin(device.Get(),context.Get(),sampleBuffer.Get(),12,8),"out-of-bounds GPU subrange rejected");
+        expect(meshCopy.begin(device.Get(),context.Get(),sampleBuffer.Get(),4,8),"bounded GPU subrange queued");
+        context->Flush(); // test harness only; production poll must never flush
+        bool copied=false;ReticleMeshReadback::Poll status{};
+        for(unsigned attempt=0;attempt<1000;++attempt) {
+            status=meshCopy.inspect(context.Get(),[&](const std::byte* bytes) {std::array<std::uint32_t,2> got{};std::memcpy(got.data(),bytes,8);copied=got==std::array<std::uint32_t,2>{22,33};return true;});
+            if(status!=ReticleMeshReadback::Poll::Pending) break;
+            Sleep(1);
+        }
+        expect(status==ReticleMeshReadback::Poll::Ready && copied,"readback preserves offset and data without retaining a mapped pointer");
+        meshCopy.reset();
+        expect(meshCopy.inspect(context.Get(),[](const std::byte*){return true;})==ReticleMeshReadback::Poll::Failed,"cancelled qualification has no readback");
+        ComPtr<ID3DBlob> probeCode;
+        require(D3DCompile(ReticleLensProbe::source,sizeof(ReticleLensProbe::source)-1,"LensProbeTest",nullptr,nullptr,
+            "CSMain","cs_5_0",D3DCOMPILE_ENABLE_STRICTNESS,0,probeCode.GetAddressOf(),errors.ReleaseAndGetAddressOf()),"compile actual lens qualification shader");
+        ReticleLensProbe probe;
+        expect(probe.initialize(device.Get(),probeCode->GetBufferPointer(),probeCode->GetBufferSize()),"initialize lens qualification resources");
+        reticle_qualification::Frame lensFrame{};lensFrame.lensSamples=1;lensFrame.lensUv[0]={.5f,.5f};
+        const auto sampleLens=[&](ID3D11ShaderResourceView* texture) {
+            ReticleMeshReadback result;
+            context->CSSetShaderResources(0,1,image.GetAddressOf()); // an existing native compute binding
+            expect(probe.begin(device.Get(),context.Get(),texture,lensFrame,result),"queue actual texture alpha probe");
+            ComPtr<ID3D11ShaderResourceView> restored;
+            context->CSGetShaderResources(0,1,restored.GetAddressOf());
+            expect(restored.Get()==image.Get(),"lens probe restores the previous compute resource");
+            context->Flush();
+            float alpha=-1;ReticleMeshReadback::Poll polled{};
+            for(unsigned i=0;i<1000;++i) {
+                polled=result.inspect(context.Get(),[&](const std::byte* bytes){std::memcpy(&alpha,bytes,4);return true;});
+                if(polled!=ReticleMeshReadback::Poll::Pending) break;
+                Sleep(1);
+            }
+            expect(polled==ReticleMeshReadback::Poll::Ready,"read actual GPU lens alpha");
+            return alpha;
+        };
+        const float opaque=sampleLens(image.Get());
+        expect(!ReticleLensProbe::transmissive(opaque,1),"opaque rear image remains native even on glass geometry");
+        expect(ReticleLensProbe::transmissive(opaque,.25f),"material alpha can establish transmission");
+        const std::uint32_t transparent=0x20FFFFFF;
+        initial={&transparent,4,0};ComPtr<ID3D11Texture2D> transparentTexture;ComPtr<ID3D11ShaderResourceView> transparentView;
+        require(device->CreateTexture2D(&description,&initial,transparentTexture.GetAddressOf()),"create alpha-textured lens");
+        require(device->CreateShaderResourceView(transparentTexture.Get(),nullptr,transparentView.GetAddressOf()),"create alpha lens view");
+        expect(ReticleLensProbe::transmissive(sampleLens(transparentView.Get()),1),"transparent texture passes even with material alpha one");
+        expect(!ReticleLensProbe::transmissive(std::numeric_limits<float>::quiet_NaN(),1),"unknown texture alpha fails closed");
         const auto visible = render(0.5f, 1, true);
         expect(visible[0] > 0 && visible[1] > 0, "both valid eyes see the corrected marker");
         const auto outside = render(4, 1, true);
@@ -371,9 +492,11 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char** argv)
 {
     try {
+        if (argc==2) return fixtureProbe(argv[1]);
+        qualificationTests();
         batchRoutingTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
         std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;

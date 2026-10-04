@@ -416,7 +416,8 @@ namespace rock_emitters
             static_cast<int>(rock::api::Status::Ok);
 
         const auto hitPoint = toVector(raycast.hitPointGame);
-        if (settings.correctedReticles) {
+        const auto* ui=RE::UI::GetSingleton();
+        if (settings.correctedReticles && ui && !ui->GetMenuOpen(RE::BSFixedString{"ScopeMenu"})) {
             ReticleRenderer::publish(reticleFrame, weaponGenerationKey,
                 { raycast.hit != 0 ? hitPoint : ray.direction, raycast.hit != 0 });
         }

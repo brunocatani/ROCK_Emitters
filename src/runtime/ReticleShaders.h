@@ -46,7 +46,7 @@ PixelOutput PSMain(PixelInput input) {
     float3 ray = input.world - eye[e].xyz;
     float forwardDistance = dot(ray, aimForward[e].xyz);
     clip(forwardDistance - 0.000001);
-    float2 uv = float2(dot(ray, aimRight[e].xyz), -dot(ray, aimUp[e].xyz));
+    float2 uv = float2(dot(ray, aimRight[e].xyz) / aimRight[e].w, -dot(ray, aimUp[e].xyz));
     uv = 0.5 + uv / (forwardDistance * aimForward[e].w * 2);
     clip(min(min(uv.x, uv.y), min(1 - uv.x, 1 - uv.y)));
     float4 color = reticle.Sample(reticleSampler, uv) * tint;

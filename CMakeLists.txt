@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.2.3)
+set(VERSION 0.3.0)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -85,6 +85,8 @@ configure_file(
   @ONLY)
 
 add_library(ROCKEmittersCore STATIC
+  "${SOURCE_DIR}/runtime/ReticleQualification.cpp"
+  "${SOURCE_DIR}/runtime/ReticleQualification.h"
   "${SOURCE_DIR}/runtime/ReticlePolicy.cpp"
   "${SOURCE_DIR}/runtime/ReticlePolicy.h"
   "${SOURCE_DIR}/runtime/LaserDotPolicy.cpp"
@@ -123,6 +125,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/runtime/ReticleFramePublication.h"
   "${SOURCE_DIR}/runtime/ReticleBatchRouting.h"
   "${SOURCE_DIR}/runtime/ReticleShaders.h"
+  "${SOURCE_DIR}/runtime/ReticleMeshReadback.h"
+  "${SOURCE_DIR}/runtime/ReticleLensProbe.h"
   "${SOURCE_DIR}/support/Logger.h"
   "${BUILD_DIR}/include/Version.h"
   "${BUILD_DIR}/version.rc"
