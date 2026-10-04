@@ -1,4 +1,5 @@
 #include "support/CrashCapture.h"
+#include "support/CrashSnapshot.h"
 
 #include <DbgHelp.h>
 #include <array>
@@ -80,12 +81,29 @@ int wmain(int argc, wchar_t** argv)
     const auto wait = WaitForSingleObject(process.hProcess, 45000);
     DWORD result{}; GetExitCodeProcess(process.hProcess, &result); CloseHandle(process.hProcess);
     if (!require(wait == WAIT_OBJECT_0 && result == 0, "Exception handler did not continue to child SEH")) return 3;
-    std::filesystem::path dumpPath, reportPath;
+    std::filesystem::path dumpPath, reportPath, snapshotPath;
     for (const auto& entry : std::filesystem::directory_iterator(output)) {
         if (entry.path().extension() == L".dmp") dumpPath = entry.path();
         if (entry.path().extension() == L".txt") reportPath = entry.path();
+        if (entry.path().extension() == L".snapshot") snapshotPath = entry.path();
     }
     if (!require(!dumpPath.empty() && !reportPath.empty(), "Automatic helper produced no dump/report")) return 4;
+    if (!require(!snapshotPath.empty(), "Independent snapshot missing")) return 21;
+    std::ifstream snapshot(snapshotPath,std::ios::binary);
+    SnapshotHeader snapshotHeader; Shared saved;
+    snapshot.read(reinterpret_cast<char*>(&snapshotHeader),sizeof(snapshotHeader));
+    snapshot.read(reinterpret_cast<char*>(&saved),sizeof(saved));
+    if (!require(snapshotHeader.complete == 1 && snapshotHeader.pageCount && snapshotHeader.moduleCount &&
+        snapshotHeader.sharedBytes == sizeof(Shared) && saved.context.Rip == reinterpret_cast<std::uint64_t>(saved.exception.ExceptionAddress) &&
+        saved.exception.ExceptionInformation[0] == (readTest ? 0u : 8u) && !(saved.context.ContextFlags & 0x40), "Invalid independent snapshot context")) return 22;
+    bool snapshotObject=false, snapshotStack=false;
+    for (DWORD i=0;i<snapshotHeader.pageCount;++i) {
+        SnapshotPage page; snapshot.read(reinterpret_cast<char*>(&page),sizeof(page));
+        if (saved.context.Rsp>=page.address && saved.context.Rsp+8<=page.address+page.size) snapshotStack=true;
+        if (saved.context.Rcx>=page.address && saved.context.Rcx+8+sentinel.size()<=page.address+page.size)
+            snapshotObject=memcmp(page.bytes.data()+saved.context.Rcx-page.address+8,sentinel.data(),sentinel.size()) == 0;
+    }
+    if (!require(snapshotObject && snapshotStack, "Independent snapshot lost stack or original object")) return 23;
     std::ifstream report(reportPath); const std::string text{std::istreambuf_iterator<char>(report), {}};
     if (!require(text.find("current=456") != std::string::npos && text.find("previous=123") != std::string::npos &&
         text.find("activity=1") != std::string::npos && text.find("complete=true") != std::string::npos, "Report missed transition or dump failed")) return 5;
@@ -97,7 +115,7 @@ int wmain(int argc, wchar_t** argv)
     const auto* context = reinterpret_cast<const CONTEXT*>(bytes.data() + exception->ThreadContext.Rva);
     if (!require(exception->ExceptionRecord.ExceptionCode == EXCEPTION_ACCESS_VIOLATION &&
         exception->ExceptionRecord.ExceptionInformation[0] == (readTest ? 0u : 8u) &&
-        context->Rip == exception->ExceptionRecord.ExceptionAddress &&
+        context->Rip == exception->ExceptionRecord.ExceptionAddress && !(context->ContextFlags & 0x40) &&
         (readTest ? exception->ExceptionRecord.ExceptionInformation[1] == 0x10 : context->Rcx == context->Rip),
         "Dump context describes capture code instead of the actual invalid call")) return 7;
     if (!require(MiniDumpReadDumpStream(bytes.data(), MemoryListStream, &directory, &stream, &size) != FALSE, "Dump lacks private heap memory")) return 8;

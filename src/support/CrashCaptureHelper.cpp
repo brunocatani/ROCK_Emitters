@@ -1,4 +1,5 @@
 #include "support/CrashCaptureProtocol.h"
+#include "support/CrashSnapshot.h"
 
 #include <DbgHelp.h>
 #include <cstdio>
@@ -85,6 +86,12 @@ int wmain(int argc, wchar_t** argv)
             GetTickCount64()-static_cast<ULONGLONG>(shared->capturedSwitchTick),shared->capturedActivity,shared->capturedRenderThread,
             static_cast<ULONGLONG>(shared->capturedGeometry));
         write(detail);
+        FlushFileBuffers(report.value);
+        const auto snapshot = writeSnapshot(parent.value,*shared,(prefix.wstring()+L".snapshot").c_str());
+        char snapshotStatus[192]{};
+        snprintf(snapshotStatus,sizeof(snapshotStatus),"Independent snapshot result=%lu pages=%lu modules=%lu moduleError=%lu\r\n",
+            snapshot.error,snapshot.pages,snapshot.modules,snapshot.moduleError);
+        write(snapshotStatus);
         FlushFileBuffers(report.value);
         MINIDUMP_USER_STREAM stream{CommentStreamA, static_cast<ULONG>(strlen(detail)+1), detail};
         MINIDUMP_USER_STREAM_INFORMATION streams{1, &stream};

@@ -44,6 +44,10 @@ namespace rock_emitters::crash_capture
             shared->exception = record;
             shared->exception.ExceptionRecord = nullptr;
             shared->context = *pointers->ContextRecord;
+            // Shared owns only the fixed CONTEXT record, not its variable-size
+            // XSTATE extension. Do not advertise uncopied extension storage to
+            // an out-of-process dump reader. Integer/control/FPU state remains.
+            shared->context.ContextFlags &= CONTEXT_ALL;
             shared->capturedActivity = InterlockedCompareExchange(&shared->activity, 0, 0);
             shared->capturedRenderThread = InterlockedCompareExchange(&shared->renderThread, 0, 0);
             shared->capturedGeneration = InterlockedCompareExchange64(&shared->generation, 0, 0);
