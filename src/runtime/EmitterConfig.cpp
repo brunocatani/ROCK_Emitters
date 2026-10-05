@@ -24,6 +24,10 @@ namespace rock_emitters
             "bLaserEnabled = true\n"
             "; False restores the original sight reticle.\n"
             "bCorrectedReticles = true\n"
+            "; Illuminate weak sight artwork and recover missing/tiny aim marks.\n"
+            "bReticleVisibilityAssist = true\n"
+            "; Linear intensity of assisted symbols only, from 0.25 to 16.\n"
+            "fReticleBrightness = 2.0\n"
             "bDotEnabled = true\n"
             "bHitLightEnabled = true\n"
             "bDebugVisualizer = false\n"
@@ -164,6 +168,8 @@ namespace rock_emitters
             bool hitLightEnabledSeen = false;
             bool debugVisualizerSeen = false;
             bool correctedReticlesSeen = false;
+            bool reticleVisibilityAssistSeen = false;
+            bool reticleBrightnessSeen = false;
             bool dotRadiusSeen = false;
             bool dotEmissionScaleSeen = false;
             bool dotNearEmissionScaleSeen = false;
@@ -215,7 +221,20 @@ namespace rock_emitters
                 const auto value = trim(
                     std::string_view(normalized).substr(separator + 1));
 
-                if (equalsIgnoreCase(key, "bCorrectedReticles")) {
+                if (equalsIgnoreCase(key, "bReticleVisibilityAssist")) {
+                    if (reticleVisibilityAssistSeen || !parseBool(value, settings.reticleVisibilityAssist)) {
+                        error = "duplicate or invalid [Main] bReticleVisibilityAssist entry";
+                        return std::nullopt;
+                    }
+                    reticleVisibilityAssistSeen = true;
+                } else if (equalsIgnoreCase(key, "fReticleBrightness")) {
+                    if (reticleBrightnessSeen || !parseFloat(value, settings.reticleBrightness) ||
+                        settings.reticleBrightness < 0.25f || settings.reticleBrightness > 16.0f) {
+                        error = "[Main] fReticleBrightness must occur once and be within [0.25, 16]";
+                        return std::nullopt;
+                    }
+                    reticleBrightnessSeen = true;
+                } else if (equalsIgnoreCase(key, "bCorrectedReticles")) {
                     if (correctedReticlesSeen || !parseBool(value, settings.correctedReticles)) {
                         error = "duplicate or invalid [Main] bCorrectedReticles entry";
                         return std::nullopt;
@@ -456,6 +475,8 @@ namespace rock_emitters
                     _debugVisualizer.load(
                         std::memory_order_relaxed),
                 .correctedReticles = _correctedReticles.load(std::memory_order_relaxed),
+                .reticleVisibilityAssist = _reticleVisibilityAssist.load(std::memory_order_relaxed),
+                .reticleBrightness = _reticleBrightness.load(std::memory_order_relaxed),
                 .dotRadiusGame =
                     _dotRadiusGame.load(std::memory_order_relaxed),
                 .dotEmissionScale =
@@ -498,6 +519,8 @@ namespace rock_emitters
             settings.debugVisualizer,
             std::memory_order_relaxed);
         _correctedReticles.store(settings.correctedReticles, std::memory_order_relaxed);
+        _reticleVisibilityAssist.store(settings.reticleVisibilityAssist, std::memory_order_relaxed);
+        _reticleBrightness.store(settings.reticleBrightness, std::memory_order_relaxed);
         _dotRadiusGame.store(
             settings.dotRadiusGame,
             std::memory_order_relaxed);
@@ -565,7 +588,7 @@ namespace rock_emitters
         _missingFileLogged = false;
         logger::info(
             "ROCK Emitters config {}: enabled={}, laser={}, dot={}, "
-            "hitLight={}, debugVisualizer={}, correctedReticles={}, radius={:.3f}, "
+            "hitLight={}, debugVisualizer={}, correctedReticles={}, visibilityAssist={}, reticleBrightness={:.3f}, radius={:.3f}, "
             "dotEmissionScale={:.3f}, "
             "dotNearEmissionScale={:.3f}, "
             "dotSurfaceOffset={:.3f}, "
@@ -577,6 +600,8 @@ namespace rock_emitters
             parsed->hitLightEnabled,
             parsed->debugVisualizer,
             parsed->correctedReticles,
+            parsed->reticleVisibilityAssist,
+            parsed->reticleBrightness,
             parsed->dotRadiusGame,
             parsed->dotEmissionScale,
             parsed->dotNearEmissionScale,

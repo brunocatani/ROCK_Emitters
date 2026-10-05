@@ -5,7 +5,9 @@
 #include "runtime/ReticleBatchRouting.h"
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
+#include "runtime/ReticleVisibilityProbe.h"
 #include <fstream>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -320,10 +322,11 @@ namespace
         XMFLOAT4 depthRange;
         XMFLOAT4 tint;
         XMFLOAT4 uvTransform;
+        XMFLOAT4 visibility;
     };
-    static_assert(sizeof(Parameters) == 416);
+    static_assert(sizeof(Parameters) == 432);
 
-    void shaderTests()
+    void shaderTests(const char* fixtureDirectory = nullptr)
     {
         ComPtr<ID3DBlob> vsCode, psCode, errors;
         const auto compile = [&](const char* entry, const char* profile, ComPtr<ID3DBlob>& result) {
@@ -409,10 +412,15 @@ namespace
         context->VSSetConstantBuffers(0, 1, constants.GetAddressOf()); context->PSSetConstantBuffers(0, 1, constants.GetAddressOf());
         context->PSSetShaderResources(0, 1, image.GetAddressOf()); context->PSSetSamplers(0, 1, sampler.GetAddressOf());
 
+        XMFLOAT4 visibilitySettings{}, materialColor{1,0,0,1};
+        float angularScale = 0.016f;
+        std::array<float,4> background{};
+        std::array<unsigned,2> centerRed{};
         const auto render = [&](float rightEyeX, float sceneDepth, bool hit, float minimumDepth = 0.0f, float maximumDepth = 1.0f, float cutoff = 0, float uvOffset = 0) {
             Parameters parameters{};
             XMStoreFloat4x4(&parameters.model, XMMatrixIdentity());
-            parameters.plane = { 0,1,0,11 }; parameters.tint = { 1,0,0,1 };parameters.uvTransform={uvOffset,0,1,1};
+            parameters.plane = { 0,1,0,11 }; parameters.tint = materialColor;parameters.uvTransform={uvOffset,0,1,1};
+            parameters.visibility = visibilitySettings;
             parameters.depthRange = { minimumDepth, maximumDepth - minimumDepth, cutoff, 0 };
             D3D11_VIEWPORT drawViewport = viewport;
             drawViewport.MinDepth = minimumDepth; drawViewport.MaxDepth = maximumDepth;
@@ -426,7 +434,7 @@ namespace
                 const bool visible = reticle_policy::buildEyeAim(eye, { 0,10,0 }, { 0,1,0 }, { 1,0,0 },
                     { hit ? Vec3{ 0,1000,0 } : Vec3{ 0,1,0 }, hit }, aim);
                 parameters.eyes[e] = { eye.x,eye.y,eye.z,visible ? 1.0f : 0.0f };
-                parameters.forward[e] = { aim.forward.x,aim.forward.y,aim.forward.z,0.016f };
+                parameters.forward[e] = { aim.forward.x,aim.forward.y,aim.forward.z,angularScale };
                 parameters.right[e] = { aim.right.x,aim.right.y,aim.right.z,1 };
                 parameters.up[e] = { aim.up.x,aim.up.y,aim.up.z,0 };
                 const auto inverse = XMMatrixInverse(nullptr, XMLoadFloat4x4(&parameters.cameras[e]));
@@ -434,16 +442,17 @@ namespace
                 expect(std::abs(XMVectorGetX(recovered) / XMVectorGetW(recovered) - eye.x) < 1e-4f, "recover eye from inverse perspective matrix");
             }
             context->UpdateSubresource(constants.Get(), 0, nullptr, &parameters, 0, 0);
-            const float black[4]{};
-            context->ClearRenderTargetView(target.Get(), black); context->ClearDepthStencilView(depthView.Get(), D3D11_CLEAR_DEPTH, sceneDepth, 0);
+            context->ClearRenderTargetView(target.Get(), background.data()); context->ClearDepthStencilView(depthView.Get(), D3D11_CLEAR_DEPTH, sceneDepth, 0);
             context->DrawInstanced(6, 2, 0, 0);
             context->CopyResource(readback.Get(), output.Get());
             D3D11_MAPPED_SUBRESOURCE pixels{};
             require(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &pixels), "read rendered eyes");
             std::array<unsigned, 2> counts{};
+            centerRed = {};
             for (unsigned y = 0; y < 256; ++y) for (unsigned x = 0; x < 512; ++x) {
                 const auto* row = static_cast<const unsigned char*>(pixels.pData) + y * pixels.RowPitch;
-                if (row[x * 4] != 0) ++counts[x / 256];
+                if (row[x * 4] > row[x * 4 + 1]) ++counts[x / 256];
+                if (y == 128 && (x == 128 || x == 384)) centerRed[x/256] = row[x*4];
             }
             context->Unmap(readback.Get(), 0);
             return counts;
@@ -491,6 +500,150 @@ namespace
         expect(infinity[0] > 0 && infinity[1] > 0, "no-hit directional reticle remains visible");
         const auto compressedDepth = render(0.5f, 0.81f, true, 0.2f, 0.8f);
         expect(compressedDepth[0] > 0 && compressedDepth[1] > 0, "reticle honors the native viewport depth range");
+
+        ComPtr<ID3DBlob> csCode;
+        compile("CSVisibility", "cs_5_0", csCode);
+        ComPtr<ID3D11ComputeShader> cs;
+        require(device->CreateComputeShader(csCode->GetBufferPointer(),csCode->GetBufferSize(),nullptr,cs.GetAddressOf()),"create visibility classifier");
+        samplerDescription.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+        require(device->CreateSamplerState(&samplerDescription,sampler.ReleaseAndGetAddressOf()),"create production linear sampler");
+        context->PSSetSamplers(0,1,sampler.GetAddressOf());
+        D3D11_BLEND_DESC blendDescription{};
+        auto& blendTarget = blendDescription.RenderTarget[0];
+        blendTarget.BlendEnable = TRUE; blendTarget.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+        blendTarget.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+        blendTarget.BlendOp = blendTarget.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        blendTarget.SrcBlendAlpha = D3D11_BLEND_ZERO; blendTarget.DestBlendAlpha = D3D11_BLEND_ONE;
+        blendTarget.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        ComPtr<ID3D11BlendState> assistedBlend;
+        require(device->CreateBlendState(&blendDescription,assistedBlend.GetAddressOf()),"create assisted blend");
+        context->OMSetBlendState(assistedBlend.Get(),nullptr,0xFFFFFFFF);
+        ComPtr<ID3D11ShaderResourceView> artwork;
+        const auto upload = [&](const std::vector<std::uint32_t>& pixels, UINT width, UINT height) {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width=width; desc.Height=height; desc.MipLevels=0; desc.ArraySize=1;
+            desc.Format=DXGI_FORMAT_R8G8B8A8_UNORM; desc.SampleDesc.Count=1;
+            desc.Usage=D3D11_USAGE_DEFAULT;
+            desc.BindFlags=D3D11_BIND_SHADER_RESOURCE|D3D11_BIND_RENDER_TARGET;
+            desc.MiscFlags=D3D11_RESOURCE_MISC_GENERATE_MIPS;
+            ComPtr<ID3D11Texture2D> data;
+            require(device->CreateTexture2D(&desc,nullptr,data.GetAddressOf()),"create real artwork texture");
+            context->UpdateSubresource(data.Get(),0,nullptr,pixels.data(),width*4,0);
+            require(device->CreateShaderResourceView(data.Get(),nullptr,artwork.ReleaseAndGetAddressOf()),"create artwork view");
+            context->GenerateMips(artwork.Get());
+            context->PSSetShaderResources(0,1,artwork.GetAddressOf());
+        };
+        ReticleVisibilityProbe probe;
+        using Visibility = ReticleVisibilityProbe::Result;
+        const auto classify = [&](XMFLOAT4 tint, float uvOffset = 0) {
+            Parameters parameters{}; parameters.tint=tint; parameters.uvTransform={uvOffset,0,1,1};
+            context->UpdateSubresource(constants.Get(),0,nullptr,&parameters,0,0);
+            ReticleVisibilityProbe::Key key{uvOffset,0,1,1,tint.x,tint.y,tint.z};
+            // A different pre-existing CS source must survive analysis.
+            context->CSSetShaderResources(0,1,image.GetAddressOf());
+            auto result=probe.update(device.Get(),context.Get(),artwork.Get(),cs.Get(),constants.Get(),sampler.Get(),key);
+            context->Flush(); // test-only completion, never used by the probe
+            for(unsigned attempt=0; result==Visibility::Pending && attempt<1000; ++attempt) {
+                Sleep(1);
+                result=probe.update(device.Get(),context.Get(),artwork.Get(),cs.Get(),constants.Get(),sampler.Get(),key);
+            }
+            expect(result!=Visibility::Pending && result!=Visibility::Failed,"visibility GPU readback completes");
+            ComPtr<ID3D11ShaderResourceView> restored;
+            context->CSGetShaderResources(0,1,restored.GetAddressOf());
+            expect(restored.Get()==image.Get(),"analysis restores the preceding compute SRV");
+            ComPtr<ID3D11ComputeShader> restoredShader;
+            context->CSGetShader(restoredShader.GetAddressOf(),nullptr,nullptr);
+            expect(!restoredShader,"analysis restores the preceding compute shader");
+            expect(probe.update(device.Get(),context.Get(),artwork.Get(),cs.Get(),constants.Get(),sampler.Get(),key)==result,"unchanged artwork reuses completed analysis");
+            visibilitySettings={2,result==Visibility::Dot?2.0f:result==Visibility::Illuminate?1.0f:0.0f,
+                1.0f/(std::max)(probe.peakAlpha(),0.01f),0};
+            materialColor=tint;
+            return result;
+        };
+
+        std::vector<std::uint32_t> blackRing(64*64);
+        for(unsigned y=0;y<64;++y) for(unsigned x=0;x<64;++x) {
+            const float distance=std::hypot(float(x)-31.5f,float(y)-31.5f);
+            if(distance>16 && distance<23) blackRing[y*64+x]=0xFF000000;
+        }
+        upload(blackRing,64,64);
+        expect(classify({0,0,0,1})==Visibility::Illuminate,"black etched artwork selects illumination");
+        angularScale=.08f;
+        const auto blackRecovered=render(0,1,true);
+        expect(blackRecovered[0]>0 && blackRecovered[1]>0,"black source/tint produces a visible symbol in both eyes");
+        expect(centerRed[0]==0 && centerRed[1]==0,"hollow ring stays hollow without a false center dot");
+        visibilitySettings={};
+        const auto assistOff=render(0,1,true);
+        expect(assistOff[0]==0 && assistOff[1]==0,"turning assistance off restores black source artwork");
+        expect(classify({1,1,1,1},2)==Visibility::Dot,"empty authored UV region selects generated dot");
+        for(auto& pixel:blackRing) if(pixel) pixel=0xFF0000FF;
+        upload(blackRing,64,64);
+        expect(classify({1,1,1,1})==Visibility::Original,"bright colored ring preserves original artwork");
+        const auto nativeRing=render(0,1,true);
+        visibilitySettings={};
+        expect(render(0,1,true)==nativeRing,"readable ring is unchanged with visibility assistance off");
+        expect(classify({0,0,0,1})==Visibility::Illuminate,"material tint change reclassifies the same texture");
+
+        upload(std::vector<std::uint32_t>(64*64,0x200000FF),64,64);
+        expect(classify({1,1,1,1})==Visibility::Illuminate,"weak texture opacity selects coverage normalization");
+        render(0,1,true);
+        const auto brightCenter=centerRed;
+        visibilitySettings.x=.25f;
+        render(0,1,true);
+        expect(centerRed[0]<brightCenter[0] && centerRed[1]<brightCenter[1],"live intensity value controls assisted output");
+
+        upload(std::vector<std::uint32_t>(64*64),64,64);
+        expect(classify({1,1,1,1})==Visibility::Dot,"fully transparent source selects generated dot");
+        angularScale=.016f;
+        const auto generated=render(.5f,1,true);
+        expect(generated[0]>0 && generated[1]>0,"generated symbol is visible in both eyes");
+        const auto generatedOccluded=render(.5f,.1f,true);
+        expect(generatedOccluded[0]==0 && generatedOccluded[1]==0,"generated symbol respects foreground depth");
+        const auto generatedOutside=render(4,1,true);
+        expect(generatedOutside[0]>0 && generatedOutside[1]==0,"generated symbol respects the aperture independently per eye");
+        materialColor.w=0;
+        expect(render(0,1,true)==std::array<unsigned,2>{},"assistance preserves zero property opacity");
+        artwork.Reset(); context->PSSetShaderResources(0,1,artwork.GetAddressOf());
+        expect(classify({1,1,1,1})==Visibility::Dot,"missing texture selects generated dot without resource rejection");
+        expect(render(0,1,true)[0]>0,"missing texture still renders a sight-only dot");
+
+        std::vector<std::uint32_t> tiny(512*512);
+        for(unsigned y=253;y<259;++y) for(unsigned x=253;x<259;++x) tiny[y*512+x]=0xFF0000FF;
+        upload(tiny,512,512);
+        expect(classify({1,1,1,1})==Visibility::Original,"tiny bright artwork retains its source color");
+        const auto tinyRecovered=render(0,1,true);
+        visibilitySettings={};
+        const auto tinyOriginal=render(0,1,true);
+        expect(tinyRecovered[0]>tinyOriginal[0] && tinyRecovered[1]>tinyOriginal[1],"subpixel center mark gains minimum visible coverage");
+
+        // Optional local fixtures exercise installed artwork without shipping
+        // third-party textures in this repository. RGBA is decoded externally.
+        if(fixtureDirectory) {
+            const std::filesystem::path directory{fixtureDirectory};
+            std::ifstream manifest(directory/"fixtures.txt");
+            if(!manifest) throw std::runtime_error("visibility fixture manifest missing");
+            std::string name; UINT width{},height{}; XMFLOAT4 tint{1,1,1,1}; unsigned expected{};
+            while(manifest>>name>>width>>height>>tint.x>>tint.y>>tint.z>>expected) {
+                if(!width || !height || width>4096 || height>4096) throw std::runtime_error("invalid fixture extent");
+                std::vector<std::uint32_t> pixels(std::size_t(width)*height);
+                std::ifstream input(directory/(name+".rgba"),std::ios::binary);
+                if(!input.read(reinterpret_cast<char*>(pixels.data()),pixels.size()*4)) throw std::runtime_error("fixture pixels truncated");
+                upload(pixels,width,height);
+                const auto result=classify(tint);
+                expect(unsigned(result)==expected,"installed artwork selects its expected visibility treatment");
+                const auto assistedSettings=visibilitySettings;
+                for(float brightness:{0.0f,0.6f}) {
+                    background={brightness,brightness,brightness,1};
+                    visibilitySettings=assistedSettings;
+                    const auto after=render(0,1,true);
+                    visibilitySettings={};
+                    const auto before=render(0,1,true);
+                    std::cout<<name<<" background="<<brightness<<" red pixels before="<<before[0]<<","<<before[1]<<" after="<<after[0]<<","<<after[1]<<'\n';
+                    expect(after[0]>0 && after[1]>0,"installed assisted artwork remains visible over both backgrounds");
+                    if(result==Visibility::Illuminate) expect(after[0]>before[0],"weak installed artwork gains visible coverage");
+                }
+            }
+        }
     }
 }
 
@@ -498,6 +651,11 @@ int main(int argc, char** argv)
 {
     try {
         if (argc==2) return fixtureProbe(argv[1]);
+        if (argc==3 && std::string_view(argv[1])=="--visibility-fixtures") {
+            shaderTests(argv[2]);
+            std::cout<<checks<<" GPU visibility and real-artwork checks passed.\n";
+            return 0;
+        }
         qualificationTests();
         batchRoutingTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
         std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";

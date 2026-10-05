@@ -6,6 +6,7 @@
 #include "runtime/ReticleBatchRouting.h"
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
+#include "runtime/ReticleVisibilityProbe.h"
 #include "runtime/Fo4VrScene.h"
 #include "support/CrashCapture.h"
 
@@ -124,6 +125,8 @@ namespace rock_emitters
             std::array<std::uintptr_t,kMaximumReticles> candidates{};
             std::size_t reticleIndex{};
             Vec3 boreDirection{};
+            bool visibilityAssist{};
+            float brightness{ 2.0f };
         };
 
         struct alignas(16) Constants
@@ -139,14 +142,17 @@ namespace rock_emitters
             XMFLOAT4 depthRange{};
             XMFLOAT4 tint{ 1, 1, 1, 1 };
             XMFLOAT4 uvTransform{0,0,1,1};
+            XMFLOAT4 visibility{};
         };
-        static_assert(sizeof(Constants) == 416);
+        static_assert(sizeof(Constants) == 432);
 
         struct Resources
         {
             ComPtr<ID3D11Device> device;
             ComPtr<ID3D11VertexShader> vertex;
             ComPtr<ID3D11PixelShader> pixel;
+            ComPtr<ID3D11ComputeShader> visibility;
+            ComPtr<ID3D11BlendState> assistedBlend;
             ComPtr<ID3D11InputLayout> halfLayout;
             ComPtr<ID3D11InputLayout> fullLayout;
             ComPtr<ID3D11Buffer> constants;
@@ -190,7 +196,9 @@ namespace rock_emitters
             std::size_t count{}, nextCopy{};
             enum class Status { Empty, Pending, Ready, Rejected } status{};
             qualification::Frame frame{};
-
+            ReticleVisibilityProbe visibility;
+            ReticleVisibilityProbe::Result reportedVisibility{ ReticleVisibilityProbe::Result::Pending };
+            std::uint64_t lastVisibilityReport{};
         };
 
         struct State
@@ -214,6 +222,7 @@ namespace rock_emitters
             std::array<std::uint64_t,kMaximumReticles> rejectedMaterialGeneration{};
             ComPtr<ID3DBlob> vertexCode;
             ComPtr<ID3DBlob> pixelCode;
+            ComPtr<ID3DBlob> visibilityCode;
             Resources gpu; // render owner only, no engine scene pointers retained
             std::array<QualificationCache,kMaximumReticles> qualifications; // same owner; value/COM data only
             std::uintptr_t contextSlot{};
@@ -707,6 +716,18 @@ namespace rock_emitters
             auto* ps = s.pixelCode.Get();
             if (!vs || !ps || FAILED(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, resources.vertex.GetAddressOf())) ||
                 FAILED(device->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, resources.pixel.GetAddressOf()))) return false;
+            if (FAILED(device->CreateComputeShader(s.visibilityCode->GetBufferPointer(),
+                    s.visibilityCode->GetBufferSize(), nullptr, resources.visibility.GetAddressOf()))) return false;
+            D3D11_BLEND_DESC blend{};
+            auto& target = blend.RenderTarget[0];
+            target.BlendEnable = TRUE;
+            target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+            target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+            target.BlendOp = target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            target.SrcBlendAlpha = D3D11_BLEND_ZERO;
+            target.DestBlendAlpha = D3D11_BLEND_ONE;
+            target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            if (FAILED(device->CreateBlendState(&blend, resources.assistedBlend.GetAddressOf()))) return false;
             D3D11_INPUT_ELEMENT_DESC position{ "POSITION", 0, DXGI_FORMAT_R16G16B16A16_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0 };
             if (FAILED(device->CreateInputLayout(&position, 1, vs->GetBufferPointer(), vs->GetBufferSize(), resources.halfLayout.GetAddressOf()))) return false;
             position.Format = DXGI_FORMAT_R32G32B32_FLOAT;
@@ -853,11 +874,37 @@ namespace rock_emitters
             s.stage.store(Stage::Texture, std::memory_order_relaxed);
             ComPtr<ID3D11ShaderResourceView> texture;
             context->PSGetShaderResources(0, 1, texture.GetAddressOf());
-            if (!texture) return false;
+            if (!texture && !sample.visibilityAssist) return false;
             D3D11_MAPPED_SUBRESOURCE mapped{};
             if (FAILED(context->Map(s.gpu.constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
             std::memcpy(mapped.pData, &constants, sizeof(constants));
             context->Unmap(s.gpu.constants.Get(), 0);
+            if (sample.visibilityAssist) {
+                auto& cache = s.qualifications[sample.reticleIndex];
+                const ReticleVisibilityProbe::Key key{
+                    constants.uvTransform.x,constants.uvTransform.y,constants.uvTransform.z,constants.uvTransform.w,
+                    constants.tint.x,constants.tint.y,constants.tint.z };
+                const auto result = cache.visibility.update(device.Get(), context, texture.Get(),
+                    s.gpu.visibility.Get(), s.gpu.constants.Get(), s.gpu.sampler.Get(), key);
+                using Result = ReticleVisibilityProbe::Result;
+                constants.visibility = { sample.brightness,
+                    result == Result::Dot ? 2.0f : result == Result::Illuminate ? 1.0f : 0.0f,
+                    1.0f / (std::max)(cache.visibility.peakAlpha(), 0.01f), 0 };
+                const auto reportTime = GetTickCount64();
+                if (result != Result::Pending && result != cache.reportedVisibility &&
+                    (!cache.lastVisibilityReport || reportTime-cache.lastVisibilityReport >= 5000)) {
+                    const char* visibilityMode = result == Result::Dot ? "generated-dot" :
+                        result == Result::Illuminate ? "illuminated-artwork" :
+                        result == Result::Original ? "original-artwork" : "analysis-unavailable";
+                    logger::info("Reticle visibility generation={} reticle='{}' material='{}' mode={} peakAlpha={:.3f}.",
+                        sample.generation, reticle->name.c_str(), materialName(reticle), visibilityMode, cache.visibility.peakAlpha());
+                    cache.reportedVisibility = result;
+                    cache.lastVisibilityReport = reportTime;
+                }
+                if (FAILED(context->Map(s.gpu.constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) return false;
+                std::memcpy(mapped.pData, &constants, sizeof(constants));
+                context->Unmap(s.gpu.constants.Get(), 0);
+            }
 
             // The glass has the same verified static vertex representation. A
             // zero-count native bind supplies its exact streamed buffers; our
@@ -869,7 +916,10 @@ namespace rock_emitters
             context->VSSetConstantBuffers(0, 1, s.gpu.constants.GetAddressOf());
             context->PSSetConstantBuffers(0, 1, s.gpu.constants.GetAddressOf());
             context->PSSetSamplers(0, 1, s.gpu.sampler.GetAddressOf());
-            // Keep the native reticle blend mode, opacity and blend factor.
+            // Original artwork keeps native blending. Assisted symbols use a
+            // defined alpha blend; SavedPipeline restores it after this draw.
+            if (constants.visibility.y > 0)
+                context->OMSetBlendState(s.gpu.assistedBlend.Get(), nullptr, saved.mask);
             context->OMSetDepthStencilState(s.gpu.depth.Get(), saved.stencil);
             context->RSSetState(rasterState.Get());
             if (sample.epoch != s.epoch.load(std::memory_order_acquire)) {
@@ -1016,7 +1066,8 @@ namespace rock_emitters
                     errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no compiler diagnostic");
                 return SUCCEEDED(hr);
             };
-            if (!compile("VSMain", "vs_5_0", s.vertexCode) || !compile("PSMain", "ps_5_0", s.pixelCode)) {
+            if (!compile("VSMain", "vs_5_0", s.vertexCode) || !compile("PSMain", "ps_5_0", s.pixelCode) ||
+                !compile("CSVisibility", "cs_5_0", s.visibilityCode)) {
                 s.stage.store(Stage::ShaderCompile); return false;
             }
             const auto base = REL::Module::get().base();
@@ -1101,7 +1152,8 @@ namespace rock_emitters
     }
 
     void ReticleRenderer::publish(ReticleFramePublication& frame,
-        std::uint64_t generation, const reticle_policy::Target& target, const reticle_policy::Vec3& boreDirection) noexcept
+        std::uint64_t generation, const reticle_policy::Target& target, const reticle_policy::Vec3& boreDirection,
+        bool visibilityAssist, float brightness) noexcept
     {
         auto& s = state();
         if (!s.installed || !frame.current()) return;
@@ -1118,7 +1170,7 @@ namespace rock_emitters
         std::unique_lock lock(s.sampleMutex, std::try_to_lock);
         if (!lock.owns_lock() || !root || !s.selectedReticles[0] || !frame.current()) return;
         s.sample = { target, generation, frame.epoch(),
-            GetTickCount64(), skeletonWitness, 0, s.selectedReticles, 0, boreDirection };
+            GetTickCount64(), skeletonWitness, 0, s.selectedReticles, 0, boreDirection, visibilityAssist, brightness };
         for (std::size_t i=0;i<kMaximumReticles;++i) s.renderWitness[i].store(s.selectedReticles[i],std::memory_order_relaxed);
         (void)frame.accept();
     }
