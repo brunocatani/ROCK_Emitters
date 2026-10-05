@@ -4,6 +4,7 @@
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
 #include "runtime/ReticleBatchRouting.h"
+#include "runtime/ReticlePassSubmission.h"
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
 #include "runtime/ReticleVisibilityProbe.h"
@@ -49,15 +50,22 @@ namespace rock_emitters
         constexpr std::size_t kMaximumOpticChildren = 96;
         constexpr std::size_t kMaximumReticles = 4;
 
-        struct RenderPassPrefix
+        using RenderPassPrefix = reticle_pass::Record;
+
+        // Synchronous RunPass -> drawHook scope on this batch's thread. Never
+        // mutate the engine's pass or allow a native draw of our local copy.
+        struct CorrectionOnlyPass;
+        thread_local CorrectionOnlyPass* currentCorrectionOnly{};
+        struct CorrectionOnlyPass
         {
-            std::byte unused0[8];
-            void* shader;
-            std::byte unused1[8];
-            RE::BSGeometry* geometry;
+            void* pass;
+            bool drawn{};
+            CorrectionOnlyPass* previous{ currentCorrectionOnly };
+            explicit CorrectionOnlyPass(void* value) noexcept : pass(value) { currentCorrectionOnly=this; }
+            ~CorrectionOnlyPass() { currentCorrectionOnly=previous; }
+            CorrectionOnlyPass(const CorrectionOnlyPass&) = delete;
+            CorrectionOnlyPass& operator=(const CorrectionOnlyPass&) = delete;
         };
-        static_assert(offsetof(RenderPassPrefix, shader) == 8);
-        static_assert(offsetof(RenderPassPrefix, geometry) == 0x18);
 
         struct PacketBatchPrefix
         {
@@ -220,6 +228,8 @@ namespace rock_emitters
             std::atomic_bool resetQualification{ false };
             std::array<std::atomic_uint64_t,kMaximumReticles> rejectedOpticGeneration{};
             std::array<std::uint64_t,kMaximumReticles> rejectedMaterialGeneration{};
+            std::array<std::atomic_uint64_t,kMaximumReticles> rejectedTechniqueGeneration{};
+            std::atomic_uint64_t techniqueRecoveries{};
             ComPtr<ID3DBlob> vertexCode;
             ComPtr<ID3DBlob> pixelCode;
             ComPtr<ID3DBlob> visibilityCode;
@@ -971,7 +981,34 @@ namespace rock_emitters
                     s.runPackets(nativeBatch->packets + begin, end - begin, context);
                 } else {
                     if (immediate) s.packetReroutes.fetch_add(1, std::memory_order_relaxed);
-                    for (auto i = begin; i < end; ++i) (void)s.runPass(passes[i], alphaState, context);
+                    for (auto i = begin; i < end; ++i) {
+                        if (!immediate) { (void)s.runPass(passes[i], alphaState, context); continue; }
+                        const auto result = reticle_pass::submit(*passes[i],
+                            [&](RenderPassPrefix* original) { return s.runPass(original, alphaState, context) != 0; },
+                            [&](RenderPassPrefix* replacement) {
+                                CorrectionOnlyPass correction(replacement);
+                                (void)s.runPass(replacement, alphaState, context);
+                                return correction.drawn;
+                            },
+                            [&] {
+                                s.restorePass(context);
+                                if (nativeBatch->packets[i]) s.runPackets(nativeBatch->packets+i, 1, context);
+                            });
+                        if (result == reticle_pass::Result::Corrected)
+                            s.techniqueRecoveries.fetch_add(1, std::memory_order_relaxed);
+                        if (result != reticle_pass::Result::Native) {
+                            const auto candidate = std::find(sample.candidates.begin(), sample.candidates.end(),
+                                reinterpret_cast<std::uintptr_t>(passes[i]->geometry));
+                            const auto index = std::size_t(candidate-sample.candidates.begin());
+                            if (index < kMaximumReticles && s.rejectedTechniqueGeneration[index].exchange(
+                                    sample.generation,std::memory_order_relaxed) != sample.generation) {
+                                auto* geometry = static_cast<RE::BSGeometry*>(passes[i]->geometry);
+                                logger::info("Reticle native technique rejected generation={} technique=0x{:X} recoveryTechnique=0x{:X} reticle='{}' material='{}'. Correction-only setup attempted; pending/unsupported correction retains the original packet.",
+                                    sample.generation, passes[i]->technique, reticle_pass::texturedTechnique,
+                                    nodeName(geometry), materialName(geometry));
+                            }
+                        }
+                    }
                     s.restorePass(context);
                 }
             };
@@ -998,7 +1035,7 @@ namespace rock_emitters
             bool replaced = false;
             try {
                 const auto* nativePass = static_cast<RenderPassPrefix*>(pass);
-                auto* geometry = nativePass->geometry;
+                auto* geometry = static_cast<RE::BSGeometry*>(nativePass->geometry);
                 if (geometry && std::any_of(s.renderWitness.begin(),s.renderWitness.end(),[&](const auto& witness){return witness.load(std::memory_order_relaxed)==reinterpret_cast<std::uintptr_t>(geometry);})) {
                     s.reticlePasses.fetch_add(1, std::memory_order_relaxed);
                     Sample sample;
@@ -1045,7 +1082,9 @@ namespace rock_emitters
             }
             // No native visibility/material writes: failure immediately keeps
             // the original draw, and relinquishing the feature needs no restore.
-            if (!replaced) s.original(pass, context);
+            if (currentCorrectionOnly && currentCorrectionOnly->pass == pass)
+                currentCorrectionOnly->drawn = replaced;
+            else if (!replaced) s.original(pass, context);
         }
     }
 
@@ -1105,6 +1144,10 @@ namespace rock_emitters
                 hasSignature(0x1D569AD, {0xC6,0x83,0x98,0x01,0x00,0x00,0x08}) &&
                 hasSignature(0x28D1247, {0x0F,0xB6,0x41,0x2A}) &&
                 hasSignature(0x28D4E1D, {0x0F,0xB6,0x41,0x2A});
+            valid = valid &&
+                hasSignature(0x2890396, {0x44,0x89,0x4B,0x48}) &&
+                hasSignature(0x2890683, {0x41,0xB8,0x58,0,0,0}) &&
+                hasSignature(0x279F61B, {0x83,0xC8,0x04});
             const std::array<std::uint8_t, 12> expectedRoot{ 0x84,0xD2,0x74,0x08,0x48,0x8B,0x81,0xE8,0x0F,0,0,0xC3 };
             std::array<std::uint8_t, 12> rootBytes{};
             valid = valid && read(base + kFirstPersonRoot, rootBytes) && rootBytes == expectedRoot;
@@ -1187,11 +1230,12 @@ namespace rock_emitters
         const auto stage = s.stage.load(std::memory_order_relaxed);
         const auto now = GetTickCount64();
         if ((stage != s.lastReported || s.selectedReticles[0]) && now - s.lastReportTime >= 5000) {
-            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={} packetReroutes={} lastRejectedShader=0x{:X}.",
+            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={} packetReroutes={} techniqueRecoveries={} lastRejectedShader=0x{:X}.",
                 stageName(stage), s.selectedGeneration, s.hookThreads.load(std::memory_order_relaxed),
                 s.reticlePasses.load(std::memory_order_relaxed), s.selectedPasses.load(std::memory_order_relaxed),
                 s.effectPasses.load(std::memory_order_relaxed), s.draws.load(std::memory_order_relaxed),
-                s.packetReroutes.load(std::memory_order_relaxed), s.rejectedShaderVtable.load(std::memory_order_relaxed));
+                s.packetReroutes.load(std::memory_order_relaxed), s.techniqueRecoveries.load(std::memory_order_relaxed),
+                s.rejectedShaderVtable.load(std::memory_order_relaxed));
             s.lastReported = stage; s.lastReportTime = now;
         }
     }

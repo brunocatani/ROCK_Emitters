@@ -3,6 +3,7 @@
 #include "runtime/ReticleDrawHook.h"
 #include "runtime/ReticleFramePublication.h"
 #include "runtime/ReticleBatchRouting.h"
+#include "runtime/ReticlePassSubmission.h"
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
 #include "runtime/ReticleVisibilityProbe.h"
@@ -145,6 +146,46 @@ namespace
         expect(q::qualify(std::span(meshes).first(2),frame,{1,0,0})==q::Result::Ready,"a reticle and lens need not have an immediate housing sibling");
         for (auto& v:reticle) v.v=1-v.v;
         expect(q::qualify(meshes,frame,{1,0,0})==q::Result::Ready && frame.uvBounds[3]<0,"mirrored reticle UVs preserve viewing direction and reverse sampling");
+    }
+
+    void passSubmissionTests()
+    {
+        using namespace reticle_pass;
+        Record source{};
+        source.shader=reinterpret_cast<void*>(0x1234);
+        source.property=reinterpret_cast<void*>(0x2345);
+        source.geometry=reinterpret_cast<void*>(0x3456);
+        source.payload[3]=std::byte{0xAB};
+        source.drawState[8]=std::byte{0xCD};
+        source.technique=0xA00014;
+        const Record before=source;
+        unsigned nativeCalls{},correctionCalls{},packetCalls{};
+        auto run=[&](bool nativeWorks,bool correctionWorks) {
+            return submit(source,
+                [&](Record* pass) {
+                    ++nativeCalls;
+                    expect(pass==&source,"first attempt borrows the original engine pass");
+                    return nativeWorks;
+                },
+                [&](Record* pass) {
+                    ++correctionCalls;
+                    expect(pass!=&source && pass->technique==texturedTechnique,"failed native technique uses a local textured pass");
+                    auto restored=*pass;restored.technique=source.technique;
+                    expect(std::memcmp(&restored,&source,sizeof(source))==0,"retry preserves all pass fields except technique");
+                    return correctionWorks;
+                },
+                [&] {++packetCalls;});
+        };
+        expect(run(true,false)==Result::Native && nativeCalls==1 && correctionCalls==0 && packetCalls==0,
+            "working native submission never invokes recovery or duplicate drawing");
+        expect(run(false,true)==Result::Corrected && nativeCalls==2 && correctionCalls==1 && packetCalls==0,
+            "successful replacement suppresses the original cached packet");
+        expect(run(false,false)==Result::OriginalPacket && nativeCalls==3 && correctionCalls==2 && packetCalls==1,
+            "pending or failed correction preserves the original cached packet exactly once");
+        expect(std::memcmp(&source,&before,sizeof(source))==0,"recovery never mutates the engine-owned pass");
+        source.technique=texturedTechnique;
+        expect(run(false,true)==Result::OriginalPacket && correctionCalls==2 && packetCalls==2,
+            "a failed basic technique is not retried recursively");
     }
 
     // Optional tool-exported geometry probe. The production policy consumes
@@ -657,7 +698,7 @@ int main(int argc, char** argv)
             return 0;
         }
         qualificationTests();
-        batchRoutingTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
+        batchRoutingTests(); passSubmissionTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
         std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
