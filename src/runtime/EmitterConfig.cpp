@@ -15,14 +15,18 @@ namespace rock_emitters
         constexpr std::string_view kMainSection = "Main";
         constexpr std::uintmax_t kMaximumIniBytes = 64 * 1024;
         constexpr std::string_view kDefaultIni =
-            "; ROCK Emitters dynamic laser-dot test.\n"
+            "; ROCK Emitters laser and sight correction.\n"
             "; This file is polled live; changes apply within about 250 ms.\n"
             "[Main]\n"
             "bEnabled = true\n"
+            "; Independent feature switches; bEnabled remains the global switch.\n"
+            "; Laser includes the dot, hit light, and optional debug visualizer.\n"
+            "bLaserEnabled = true\n"
+            "; False restores the original sight reticle.\n"
+            "bCorrectedReticles = true\n"
             "bDotEnabled = true\n"
             "bHitLightEnabled = true\n"
             "bDebugVisualizer = false\n"
-            "bCorrectedReticles = true\n"
             "fDotRadius = 0.55\n"
             "fDotEmissionScale = 8.0\n"
             "fDotNearEmissionScale = 16.0\n"
@@ -155,6 +159,7 @@ namespace rock_emitters
             bool inMain = false;
             bool mainSeen = false;
             bool enabledSeen = false;
+            bool laserEnabledSeen = false;
             bool dotEnabledSeen = false;
             bool hitLightEnabledSeen = false;
             bool debugVisualizerSeen = false;
@@ -226,6 +231,12 @@ namespace rock_emitters
                         return std::nullopt;
                     }
                     enabledSeen = true;
+                } else if (equalsIgnoreCase(key, "bLaserEnabled")) {
+                    if (laserEnabledSeen || !parseBool(value, settings.laserEnabled)) {
+                        error = "duplicate or invalid [Main] bLaserEnabled entry";
+                        return std::nullopt;
+                    }
+                    laserEnabledSeen = true;
                 } else if (equalsIgnoreCase(key, "bDotEnabled")) {
                     if (dotEnabledSeen) {
                         error =
@@ -434,6 +445,8 @@ namespace rock_emitters
             const EmitterSettings settings{
                 .enabled =
                     _enabled.load(std::memory_order_relaxed),
+                .laserEnabled =
+                    _laserEnabled.load(std::memory_order_relaxed),
                 .dotEnabled =
                     _dotEnabled.load(std::memory_order_relaxed),
                 .hitLightEnabled =
@@ -474,6 +487,7 @@ namespace rock_emitters
     {
         _settingsRevision.fetch_add(1, std::memory_order_acq_rel);
         _enabled.store(settings.enabled, std::memory_order_relaxed);
+        _laserEnabled.store(settings.laserEnabled, std::memory_order_relaxed);
         _dotEnabled.store(
             settings.dotEnabled,
             std::memory_order_relaxed);
@@ -550,7 +564,7 @@ namespace rock_emitters
         publish(*parsed);
         _missingFileLogged = false;
         logger::info(
-            "ROCK Emitters config {}: enabled={}, dot={}, "
+            "ROCK Emitters config {}: enabled={}, laser={}, dot={}, "
             "hitLight={}, debugVisualizer={}, correctedReticles={}, radius={:.3f}, "
             "dotEmissionScale={:.3f}, "
             "dotNearEmissionScale={:.3f}, "
@@ -558,6 +572,7 @@ namespace rock_emitters
             "lightIntensity={:.3f}, lightSurfaceOffset={:.3f}.",
             initialLoad ? "loaded" : "reloaded",
             parsed->enabled,
+            parsed->laserEnabled,
             parsed->dotEnabled,
             parsed->hitLightEnabled,
             parsed->debugVisualizer,

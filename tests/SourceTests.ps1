@@ -89,13 +89,13 @@ Require-Match 'Runtime production dot' $runtime `
     'hitEffectEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*settings\.dotEnabled[\s\S]*resolveDistanceEmissionScale\(\s*raycast\.hitDistanceGame,\s*settings\.dotEmissionScale,\s*settings\.dotNearEmissionScale,\s*effectiveEmissionScale\)[\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*\)' `
     'A valid raycast hit and distance must drive the bounded range-aware production dot.'
 Require-Match 'Runtime production hit light' $runtime `
-    'hitEffectEnabled\s*=\s*settings\.dotEnabled\s*\|\|\s*settings\.hitLightEnabled[\s\S]*settings\.hitLightEnabled[\s\S]*_hitLight\.show\(\s*hitPose,\s*settings\.hitLightIntensity,\s*settings[\s\S]{0,120}\.hitLightSurfaceOffsetGame' `
+    'hitEffectEnabled\s*=\s*settings\.laserEnabled\s*&&\s*\(settings\.dotEnabled\s*\|\|\s*settings\.hitLightEnabled\)[\s\S]*settings\.hitLightEnabled[\s\S]*_hitLight\.show\(\s*hitPose,\s*settings\.hitLightIntensity,\s*settings[\s\S]{0,120}\.hitLightSurfaceOffsetGame' `
     'The independently enabled point light must reuse the same validated hit pose without another raycast.'
 Require-Match 'Runtime footprint diagnostic' $runtime `
     'stage=dot-visible[\s\S]*configuredRadius=\{:\.3f\}[\s\S]*renderRadius=\{:\.3f\}[\s\S]*farEmission=\{:\.3f\}[\s\S]*nearEmission=\{:\.3f\}[\s\S]*effectiveEmission=\{:\.3f\}[\s\S]*hitPose\.configuredRadiusGame[\s\S]*hitPose\.renderRadiusGame[\s\S]*settings\.dotEmissionScale[\s\S]*settings\.dotNearEmissionScale[\s\S]*effectiveEmissionScale' `
     'The bounded visible-stage diagnostic must report both radii and all distance-emission inputs.'
 Require-Match 'Runtime debug isolation' $runtime `
-    'if\s*\(!settings\.debugVisualizer\)\s*\{\s*clearOverlay\(\);\s*return;\s*\}[\s\S]*publishDebugOverlayV1' `
+    'if\s*\(!settings\.laserEnabled\s*\|\|\s*!settings\.debugVisualizer\)\s*\{\s*clearOverlay\(\);\s*return;\s*\}[\s\S]*publishDebugOverlayV1' `
     'The ROCK visualizer must remain available but independent from production rendering.'
 Require-Match 'Runtime scene reset' ($runtime + $runtimeHeader) `
     'void LaserRuntime::resetHitEffects\(\)[\s\S]*_laserDot\.reset\(\)[\s\S]*_hitLight\.reset\(\)[\s\S]*_worldGeneration\s*!=\s*snapshot\.worldGeneration[\s\S]*resetHitEffects\(\)[\s\S]*LaserDotScene _laserDot[\s\S]*LaserHitLightScene _hitLight' `

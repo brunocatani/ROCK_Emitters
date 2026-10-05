@@ -11,6 +11,7 @@ namespace rock_emitters
     struct EmitterSettings
     {
         bool enabled{ true };
+        bool laserEnabled{ true };
         bool dotEnabled{ true };
         bool hitLightEnabled{ true };
         bool debugVisualizer{ false };
@@ -56,6 +57,7 @@ namespace rock_emitters
         std::optional<FileStamp> _observedStamp;
         std::atomic_uint64_t _settingsRevision{ 0 };
         std::atomic_bool _enabled{ true };
+        std::atomic_bool _laserEnabled{ true };
         std::atomic_bool _dotEnabled{ true };
         std::atomic_bool _hitLightEnabled{ true };
         std::atomic_bool _debugVisualizer{ false };

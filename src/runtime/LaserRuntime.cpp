@@ -241,11 +241,10 @@ namespace rock_emitters
         }
 
         const auto settings = _config.snapshot();
+        const bool laserEnabled = settings.laserEnabled &&
+            (settings.dotEnabled || settings.hitLightEnabled || settings.debugVisualizer);
         if (!settings.enabled ||
-            (!settings.dotEnabled &&
-             !settings.hitLightEnabled &&
-             !settings.debugVisualizer &&
-             !settings.correctedReticles) ||
+            (!laserEnabled && !settings.correctedReticles) ||
             snapshot.providerReady == 0 ||
             snapshot.menuBlocking != 0 ||
             snapshot.configBlocking != 0 ||
@@ -263,9 +262,10 @@ namespace rock_emitters
             resetWeaponState();
             _weaponGenerationKey = weaponGenerationKey;
             logger::info(
-                "Weapon generation {}: laser dot={}, hit light={}, "
+                "Weapon generation {}: laser enabled={}, dot={}, hit light={}, "
                 "debug visualizer={}.",
                 _weaponGenerationKey,
+                settings.laserEnabled,
                 settings.dotEnabled,
                 settings.hitLightEnabled,
                 settings.debugVisualizer);
@@ -429,7 +429,7 @@ namespace rock_emitters
         const bool normalValid =
             (raycast.flags & normalFlag) != 0;
         const bool hitEffectEnabled =
-            settings.dotEnabled || settings.hitLightEnabled;
+            settings.laserEnabled && (settings.dotEnabled || settings.hitLightEnabled);
         if (hitEffectEnabled && raycast.hit != 0) {
             laser_dot_policy::LaserDotPose hitPose{};
             const Vec3 hitNormal = normalValid ?
@@ -575,7 +575,7 @@ namespace rock_emitters
             hideHitEffects();
         }
 
-        if (!settings.debugVisualizer) {
+        if (!settings.laserEnabled || !settings.debugVisualizer) {
             clearOverlay();
             return;
         }
