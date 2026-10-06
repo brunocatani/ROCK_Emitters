@@ -8,6 +8,7 @@
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
 #include "runtime/ReticleVisibilityProbe.h"
+#include "runtime/ReticleVertexColor.h"
 #include "runtime/Fo4VrScene.h"
 #include "support/CrashCapture.h"
 
@@ -193,8 +194,9 @@ namespace rock_emitters
             ReticleMeshReadback vertices, indices;
             std::vector<qualification::Vertex> decoded;
             std::vector<std::uint16_t> triangles;
-            UINT stride{}, uvOffset{};
-            bool fullPrecision{}, vertexReady{}, indexReady{};
+            UINT stride{}, uvOffset{}, colorOffset{};
+            std::array<float,4> vertexTint{1,1,1,1};
+            bool fullPrecision{}, vertexReady{}, indexReady{}, hasColor{};
         };
         struct QualificationCache
         {
@@ -397,7 +399,6 @@ namespace rock_emitters
                 if (shape==reticle) {
                     if (!effectMaterial(shape,material)) return "reticle-material-type";
                     if (!data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_UV)) return "reticle-uv-missing";
-                    if (data.vertexDesc.HasFlag(RE::BSGraphics::Vertex::VF_COLORS)) return "reticle-vertex-colour";
                     found=true;index=0;
                 } else {
                     if (optic.count==optic.shapes.size()) return "mesh-budget";
@@ -582,6 +583,14 @@ namespace rock_emitters
                 s.bindShape(reinterpret_cast<void*>(s.renderer),optic.shapes[0]->GetRuntimeData().rendererData,0,0);
                 copy.fullPrecision=(id.descriptor & (std::uint64_t(RE::BSGraphics::Vertex::VF_FULLPREC)<<44))!=0;
                 copy.uvOffset=UINT((id.descriptor>>6)&0x3C);
+                const auto& descriptor=optic.shapes[i]->GetRuntimeData().vertexDesc;
+                copy.hasColor=i==0 && (id.flags&(1ull<<37))!=0;
+                if (copy.hasColor) {
+                    copy.colorOffset=descriptor.GetAttributeOffset(RE::BSGraphics::Vertex::VA_COLOR);
+                    if (!descriptor.HasFlag(RE::BSGraphics::Vertex::VF_COLORS) ||
+                        copy.colorOffset<copy.uvOffset+4 || copy.colorOffset+4>copy.stride)
+                        return reject("invalid-reticle-color-layout");
+                }
                 if (!vb || !ib || format!=DXGI_FORMAT_R16_UINT || copy.stride!=((id.descriptor&15)*4) ||
                     copy.stride<(copy.fullPrecision?16u:8u) || (i==0 && (copy.uvOffset<(copy.fullPrecision?16u:8u) || copy.uvOffset+4>copy.stride)) ||
                     !copy.vertices.begin(device,context,vb.Get(),offset,copy.stride*id.vertices) ||
@@ -593,7 +602,14 @@ namespace rock_emitters
             for (std::size_t i=0;i<optic.count;++i) {
                 auto& copy=cache.copies[i];
                 if (!copy.vertexReady) {
+                    auto colorResult=reticle_vertex_color::Result::Uniform;
                     const auto result=copy.vertices.inspect(context,[&](const std::byte* bytes) {
+                        if (copy.hasColor) {
+                            colorResult=reticle_vertex_color::readUniform(
+                                {bytes,copy.stride*copy.decoded.size()},copy.decoded.size(),
+                                copy.stride,copy.colorOffset,copy.vertexTint);
+                            if (colorResult!=reticle_vertex_color::Result::Uniform) return false;
+                        }
                         for (std::size_t v=0;v<copy.decoded.size();++v) {
                             const auto* data=bytes+v*copy.stride;RE::NiPoint3 p{};
                             if (copy.fullPrecision) std::memcpy(&p,data,sizeof(p));
@@ -605,7 +621,8 @@ namespace rock_emitters
                         }
                         return true;
                     });
-                    if (result==Poll::Failed) return reject("vertex-readback-failed");
+                    if (result==Poll::Failed) return reject(colorResult==reticle_vertex_color::Result::Varying ?
+                        "varying-reticle-vertex-colour" : "vertex-readback-failed");
                     if (result==Poll::Pending) return false;
                     copy.vertexReady=true;copy.vertices.reset();
                 }
@@ -630,6 +647,11 @@ namespace rock_emitters
             const auto result=qualification::qualify({meshes.data(),optic.count},cache.frame,localForward);
             if (result!=qualification::Result::Ready) return reject(qualification::name(result));
             cache.status=QualificationCache::Status::Ready;
+            if (cache.copies[0].hasColor) {
+                const auto& color=cache.copies[0].vertexTint;
+                logger::info("Reticle uniform vertex color generation={} rgba=({:.3f},{:.3f},{:.3f},{:.3f}).",
+                    sample.generation,color[0],color[1],color[2],color[3]);
+            }
             logger::info("Generic reticle qualification generation={} result=ready meshes={} reticle='{}' lens='{}'.",
                 sample.generation,optic.count,optic.shapes[0]->name.c_str(),optic.shapes[cache.frame.lensMesh]->name.c_str());
             return true;
@@ -839,6 +861,9 @@ namespace rock_emitters
                 }
                 return false;
             }
+            const auto& vertexTint=s.qualifications[sample.reticleIndex].copies[0].vertexTint;
+            constants.tint.x*=vertexTint[0]; constants.tint.y*=vertexTint[1];
+            constants.tint.z*=vertexTint[2]; constants.tint.w*=vertexTint[3];
 
             // Commit the engine's staged material/viewport/depth state without
             // emitting geometry. The verified native helper accepts zero tris.

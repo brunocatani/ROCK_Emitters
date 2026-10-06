@@ -7,6 +7,7 @@
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
 #include "runtime/ReticleVisibilityProbe.h"
+#include "runtime/ReticleVertexColor.h"
 #include <fstream>
 #include <filesystem>
 #include <string>
@@ -146,6 +147,40 @@ namespace
         expect(q::qualify(std::span(meshes).first(2),frame,{1,0,0})==q::Result::Ready,"a reticle and lens need not have an immediate housing sibling");
         for (auto& v:reticle) v.v=1-v.v;
         expect(q::qualify(meshes,frame,{1,0,0})==q::Result::Ready && frame.uvBounds[3]<0,"mirrored reticle UVs preserve viewing direction and reverse sampling");
+    }
+
+    void vertexColorTests()
+    {
+        namespace color=reticle_vertex_color;
+        // The observed FAL descriptor has nine 24-byte vertices, with packed
+        // RGBA at byte 20. Non-color bytes deliberately differ per vertex.
+        std::array<std::byte,9*24> bytes{};
+        for (std::size_t v=0;v<9;++v) {
+            bytes[v*24]=std::byte(v);
+            for (unsigned c=0;c<4;++c) bytes[v*24+20+c]=std::byte{255};
+        }
+        std::array<float,4> tint{};
+        expect(color::readUniform(bytes,9,24,20,tint)==color::Result::Uniform &&
+            tint==std::array<float,4>{1,1,1,1},"FAL's neutral vertex colors are admitted without changing its tint");
+        for (std::size_t v=0;v<9;++v) {
+            bytes[v*24+21]=std::byte{128};
+            bytes[v*24+22]=std::byte{64};
+            bytes[v*24+23]=std::byte{0};
+        }
+        expect(color::readUniform(bytes,9,24,20,tint)==color::Result::Uniform &&
+            approximately(tint[1],128.0f/255.0f) && approximately(tint[2],64.0f/255.0f) && tint[3]==0,
+            "constant colored/transparent attributes preserve all four normalized channels");
+        const auto saved=tint;
+        bytes[8*24+21]=std::byte{127};
+        expect(color::readUniform(bytes,9,24,20,tint)==color::Result::Varying && tint==saved,
+            "nonuniform vertex colors are not silently flattened into a uniform tint");
+        expect(color::readUniform(bytes,9,24,22,tint)==color::Result::Invalid,
+            "color reads cannot extend into the next vertex");
+        expect(color::readUniform(std::span(bytes).first(bytes.size()-1),9,24,20,tint)==color::Result::Invalid,
+            "truncated GPU vertex data is rejected before a color read");
+        expect(color::readUniform(bytes,9,0,0,tint)==color::Result::Invalid &&
+            color::readUniform(bytes,0,24,20,tint)==color::Result::Invalid,
+            "empty vertex input and zero stride cannot be decoded");
     }
 
     void passSubmissionTests()
@@ -698,7 +733,7 @@ int main(int argc, char** argv)
             return 0;
         }
         qualificationTests();
-        batchRoutingTests(); passSubmissionTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
+        batchRoutingTests(); passSubmissionTests(); vertexColorTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
         std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
