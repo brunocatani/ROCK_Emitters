@@ -69,7 +69,6 @@ namespace rock_emitters::reticle_qualification
         case Result::Ready:return "ready";
         case Result::InvalidMesh:return "invalid-or-large-mesh";
         case Result::ReticleMapping:return "unsupported-reticle-mapping";
-        case Result::LensShape:return "unsupported-lens-shape";
         case Result::Alignment:return "unaligned-optical-surfaces";
         case Result::Closed:return "closed-or-obstructed-channel";
         }
@@ -142,7 +141,10 @@ namespace rock_emitters::reticle_qualification
             const float axial=(minimum+maximum)*.5f;
             if (axial<rear) { rear=axial;out.lensMesh=i; }
         }
-        if (!out.lensMesh) return Result::LensShape;
+        // Some open holographic sights have housing and a reticle card but
+        // no glass mesh. The authored card supplies bounded coverage; the
+        // housing still rejects a closed channel and clips pixels by depth.
+        if (!out.lensMesh) rear=0;
         out.lensCenter=add(out.reticleCenter,mul(normal,rear));
         for (std::size_t i=1;i<meshes.size();++i)
             if (!meshes[i].lens && meshes[i].occluder && intersects(meshes[i],out.lensCenter,normal)) return Result::Closed;

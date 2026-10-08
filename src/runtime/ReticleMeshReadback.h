@@ -12,11 +12,12 @@ namespace rock_emitters
     class ReticleMeshReadback
     {
     public:
+        static constexpr UINT maximumBytes = 1024 * 1024;
         enum class Poll { Pending, Ready, Failed };
         bool begin(ID3D11Device* device, ID3D11DeviceContext* context,
             ID3D11Buffer* source, UINT offset, UINT bytes)
         {
-            if (!source || !bytes || bytes > 1024 * 1024) return false;
+            if (!source || !bytes || bytes > maximumBytes) return false;
             D3D11_BUFFER_DESC original{};
             source->GetDesc(&original);
             // Snapshot the already-bound native buffer. A dynamic allocation

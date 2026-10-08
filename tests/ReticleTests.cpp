@@ -8,6 +8,7 @@
 #include "runtime/ReticleMeshReadback.h"
 #include "runtime/ReticleVisibilityProbe.h"
 #include "runtime/ReticleVertexColor.h"
+#include "runtime/ReticleCachePolicy.h"
 #include <fstream>
 #include <filesystem>
 #include <string>
@@ -113,6 +114,16 @@ namespace
         q::Frame frame;
         expect(q::qualify(meshes,frame)==q::Result::Ready,"generic clear physical optic qualifies");
         expect(approximately(frame.forward.y,1)&&approximately(frame.aspect,1),"geometry derives the optical frame");
+        std::array<q::Mesh,2> glassless{meshes[0],meshes[2]};
+        expect(q::qualify(glassless,frame)==q::Result::Ready && frame.lensMesh==0,
+            "open holo without separate glass uses its authored reticle footprint");
+        for(auto& v:wall) v.position.x-=4;
+        expect(q::qualify(glassless,frame)==q::Result::Closed,"glassless fallback cannot pass through a solid optic");
+        for(auto& v:wall) v.position.x+=4;
+        std::vector<q::Vertex> detailedHousing(23937,wall[0]);
+        for(std::size_t i=0;i<wall.size();++i) detailedHousing[i]=wall[i];
+        glassless[1].vertices=detailedHousing;
+        expect(q::qualify(glassless,frame)==q::Result::Ready,"SCAR-sized valid housing is not rejected by the old 16384-vertex cap");
         const std::array<q::Vertex,5> noisy{reticle[0],reticle[1],reticle[2],reticle[3],q::Vertex{{-.999f,10,-.999f},.0001f,.9999f}};
         const std::array<std::uint16_t,9> fan{0,4,1,1,2,3,0,1,3};
         auto quantized=meshes;quantized[0]={noisy,fan,true,false,false};
@@ -147,6 +158,28 @@ namespace
         expect(q::qualify(std::span(meshes).first(2),frame,{1,0,0})==q::Result::Ready,"a reticle and lens need not have an immediate housing sibling");
         for (auto& v:reticle) v.v=1-v.v;
         expect(q::qualify(meshes,frame,{1,0,0})==q::Result::Ready && frame.uvBounds[3]<0,"mirrored reticle UVs preserve viewing direction and reverse sampling");
+    }
+
+    void cacheLifecycleTests()
+    {
+        using namespace reticle_cache;
+        expect(choose(State::Empty,true,true,false)==Action::Reload,"empty optics start bounded readback");
+        expect(choose(State::Pending,true,false,false)==Action::ReadPending,
+            "moving attachment transforms do not restart in-flight GPU copies");
+        expect(choose(State::Ready,true,true,true)==Action::Reuse,
+            "fresh target publication reuses unchanged geometry without an epoch dependency");
+        expect(choose(State::Ready,true,false,true)==Action::Refit,
+            "animated relative poses refit cached vertices without another GPU copy");
+        expect(choose(State::Rejected,false,true,false)==Action::Reload,
+            "replaced resources recover from a previous rejection in the same weapon generation");
+        expect(choose(State::Rejected,true,false,true)==Action::Refit,
+            "a reopened optic can recover from a previously closed pose");
+        expect(choose(State::Rejected,true,false,false)==Action::Reload,
+            "incomplete rejected geometry is not mistaken for reusable vertices");
+        expect(choose(State::Rejected,true,true,true)==Action::KeepRejected,
+            "unchanged unsupported geometry does not churn readback buffers each draw");
+        expect(choose(State::Rejected,true,true,false,true)==Action::Reload,
+            "temporary GPU readback failure can retry after the bounded delay without a new weapon identity");
     }
 
     void vertexColorTests()
@@ -733,7 +766,7 @@ int main(int argc, char** argv)
             return 0;
         }
         qualificationTests();
-        batchRoutingTests(); passSubmissionTests(); vertexColorTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
+        batchRoutingTests(); passSubmissionTests(); cacheLifecycleTests(); vertexColorTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
         std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {

@@ -9,6 +9,7 @@
 #include "runtime/ReticleMeshReadback.h"
 #include "runtime/ReticleVisibilityProbe.h"
 #include "runtime/ReticleVertexColor.h"
+#include "runtime/ReticleCachePolicy.h"
 #include "runtime/Fo4VrScene.h"
 #include "support/CrashCapture.h"
 
@@ -192,6 +193,7 @@ namespace rock_emitters
         struct MeshCopy
         {
             ReticleMeshReadback vertices, indices;
+            std::vector<qualification::Vertex> localVertices;
             std::vector<qualification::Vertex> decoded;
             std::vector<std::uint16_t> triangles;
             UINT stride{}, uvOffset{}, colorOffset{};
@@ -200,15 +202,26 @@ namespace rock_emitters
         };
         struct QualificationCache
         {
-            std::uint64_t generation{}, epoch{};
+            std::uint64_t generation{};
             std::array<MeshIdentity, qualification::maximumMeshes> identities{};
             std::array<MeshCopy, qualification::maximumMeshes> copies{};
             std::size_t count{}, nextCopy{};
-            enum class Status { Empty, Pending, Ready, Rejected } status{};
+            using Status=reticle_cache::State;
+            Status status{};
+            bool buffersReady{}, retryReadback{};
             qualification::Frame frame{};
             ReticleVisibilityProbe visibility;
             ReticleVisibilityProbe::Result reportedVisibility{ ReticleVisibilityProbe::Result::Pending };
             std::uint64_t lastVisibilityReport{};
+            std::uint64_t lastQualificationReport{};
+            std::uint64_t lastRejection{};
+        };
+
+        struct SelectionInfo
+        {
+            std::size_t visited{}, shapes{}, namedReticles{};
+            bool truncated{};
+            bool operator==(const SelectionInfo&) const = default;
         };
 
         struct State
@@ -232,6 +245,7 @@ namespace rock_emitters
             std::array<std::uint64_t,kMaximumReticles> rejectedMaterialGeneration{};
             std::array<std::atomic_uint64_t,kMaximumReticles> rejectedTechniqueGeneration{};
             std::atomic_uint64_t techniqueRecoveries{};
+            std::atomic_uint64_t geometryReloads{}, poseRefits{};
             ComPtr<ID3DBlob> vertexCode;
             ComPtr<ID3DBlob> pixelCode;
             ComPtr<ID3DBlob> visibilityCode;
@@ -258,6 +272,8 @@ namespace rock_emitters
             std::uint64_t selectedGeneration{}; // animation owner only
             std::uintptr_t selectedSkeleton{};
             std::array<std::uintptr_t,kMaximumReticles> selectedReticles{};
+            std::uint64_t nextSelectionRefresh{};
+            SelectionInfo lastSelectionInfo{};
         };
 
         State& state()
@@ -418,12 +434,18 @@ namespace rock_emitters
         const char* collectOptic(RE::BSGeometry* reticle, Optic& optic) noexcept
         {
             auto* parent=reticle->parent;const char* reason="missing-optic-parent";
+            Optic authoredSurface{};bool haveAuthoredSurface=false;
             // Small wrapper nodes are common around a reticle. Search outward
             // to the first assembly with a lens instead of requiring siblings.
             for (unsigned depth=0;parent && depth<6;++depth,parent=parent->parent) {
                 reason=collectAtParent(reticle,parent,optic);
-                if (!reason || std::string_view(reason)!="lens-count") return reason;
+                if (!reason) return nullptr;
+                if (std::string_view(reason)!="lens-count") break;
+                if (!haveAuthoredSurface && optic.count>=2) {
+                    authoredSurface=optic;haveAuthoredSurface=true;
+                }
             }
+            if (haveAuthoredSurface) { optic=authoredSurface;return nullptr; }
             return reason;
         }
 
@@ -500,7 +522,7 @@ namespace rock_emitters
             return false;
         }
 
-        std::array<std::uintptr_t,kMaximumReticles> selectReticles(RE::NiNode* root) noexcept
+        std::array<std::uintptr_t,kMaximumReticles> selectReticles(RE::NiNode* root, SelectionInfo& info) noexcept
         {
             std::array<RE::NiAVObject*,512> pending{};
             std::array<std::uintptr_t,kMaximumReticles> selected{};
@@ -509,19 +531,25 @@ namespace rock_emitters
                 auto* node=pending[--count];if (!node) continue;
                 // Include hidden variants for discovery only. A live native draw
                 // and visible ancestry are still required before correction.
-                if (auto* shape=node->IsTriShape();shape && shapeRole(shape)==qualification::Role::Reticle) {
-                    std::uintptr_t material{};
-                    if (effectMaterial(shape,material)) {
-                        selected[found++]=reinterpret_cast<std::uintptr_t>(shape);
-                        if (found==selected.size()) break;
+                if (auto* shape=node->IsTriShape()) {
+                    ++info.shapes;
+                    if (shapeRole(shape)==qualification::Role::Reticle) {
+                        ++info.namedReticles;
+                        std::uintptr_t material{};
+                        if (effectMaterial(shape,material)) {
+                            selected[found++]=reinterpret_cast<std::uintptr_t>(shape);
+                            if (found==selected.size()) break;
+                        }
                     }
                 }
                 if (auto* branch=node->IsNode()) {
                     const auto& children=branch->GetRuntimeData().children;
-                    if (children.capacity()>pending.size()-count) break;
+                    if (children.capacity()>pending.size()-count) { info.truncated=true; break; }
                     for (std::uint16_t i=0;i<children.capacity();++i) if (children[i]) pending[count++]=children[i].get();
                 }
             }
+            info.visited=visited;
+            info.truncated=info.truncated || (count && found<selected.size());
             return selected;
         }
 
@@ -535,10 +563,15 @@ namespace rock_emitters
                 t.translate.z + t.scale * (p.x * t.rotate.entry[0][2] + p.y * t.rotate.entry[1][2] + p.z * t.rotate.entry[2][2]) };
         }
 
-        bool sameIdentity(const MeshIdentity& a, const MeshIdentity& b) noexcept
+        bool sameResources(const MeshIdentity& a, const MeshIdentity& b) noexcept
         {
             if (a.shape!=b.shape || a.data!=b.data || a.material!=b.material || a.descriptor!=b.descriptor ||
                 ((a.flags^b.flags)&~((1ull<<39)|(1ull<<43)))!=0 || a.triangles!=b.triangles || a.vertices!=b.vertices || a.alphaFlags!=b.alphaFlags || a.role!=b.role) return false;
+            return true;
+        }
+
+        bool samePose(const MeshIdentity& a, const MeshIdentity& b) noexcept
+        {
             if (a.local.scale!=b.local.scale || a.local.translate!=b.local.translate) return false;
             for (std::size_t i=0;i<3;++i) for (std::size_t j=0;j<3;++j)
                 if (a.local.rotate.entry[i][j]!=b.local.rotate.entry[i][j]) return false;
@@ -548,28 +581,41 @@ namespace rock_emitters
         bool qualifyOptic(ID3D11Device* device, ID3D11DeviceContext* context, const Optic& optic, const Sample& sample)
         {
             auto& s=state(); auto& cache=s.qualifications[sample.reticleIndex];
-            const bool samePublication=cache.generation==sample.generation && cache.epoch==sample.epoch;
-            if (samePublication && cache.status==QualificationCache::Status::Rejected) { s.stage.store(Stage::Unsupported,std::memory_order_relaxed);return false; }
-            bool matches=samePublication && cache.count==optic.count;
-            for (std::size_t i=0;matches && i<optic.count;++i) matches=sameIdentity(cache.identities[i],optic.identities[i]);
-            if (!matches && samePublication) {
-                cache.status=QualificationCache::Status::Rejected;
-                for (auto& copy:cache.copies) {copy.vertices.reset();copy.indices.reset();}
-                logger::info("Generic reticle qualification generation={} result=changing-optic-layout (native draw retained until a fresh publication).",sample.generation);
-                return false;
+            bool resourcesMatch=cache.generation==sample.generation && cache.count==optic.count;
+            bool poseMatches=resourcesMatch;
+            for (std::size_t i=0;resourcesMatch && i<optic.count;++i) {
+                resourcesMatch=sameResources(cache.identities[i],optic.identities[i]);
+                poseMatches=poseMatches && samePose(cache.identities[i],optic.identities[i]);
             }
-            if (!matches) {
-                cache={}; cache.generation=sample.generation; cache.epoch=sample.epoch;
+            const auto now=GetTickCount64();
+            const auto action=reticle_cache::choose(cache.status,resourcesMatch,poseMatches,cache.buffersReady,
+                cache.retryReadback && now-cache.lastRejection>=500);
+            if (action==reticle_cache::Action::Reuse) return true;
+            if (action==reticle_cache::Action::KeepRejected) {
+                s.stage.store(Stage::Unsupported,std::memory_order_relaxed);return false;
+            }
+            if (cache.status==QualificationCache::Status::Rejected && resourcesMatch &&
+                now-cache.lastRejection<500) {
+                s.stage.store(Stage::Unsupported,std::memory_order_relaxed);return false;
+            }
+            if (action==reticle_cache::Action::Reload) {
+                s.geometryReloads.fetch_add(1,std::memory_order_relaxed);
+                const auto lastReport=cache.generation==sample.generation ? cache.lastQualificationReport : 0;
+                cache={}; cache.generation=sample.generation;cache.lastQualificationReport=lastReport;
                 cache.identities=optic.identities;cache.count=optic.count;cache.status=QualificationCache::Status::Pending;
             }
-            const auto reject=[&](const char* reason) {
+            if (action==reticle_cache::Action::Refit) s.poseRefits.fetch_add(1,std::memory_order_relaxed);
+            const auto reject=[&](const char* reason, bool retryReadback=false) {
                 cache.status=QualificationCache::Status::Rejected;
+                cache.lastRejection=now;
+                cache.retryReadback=retryReadback;
                 for (auto& copy:cache.copies) { copy.vertices.reset();copy.indices.reset(); }
-                logger::info("Generic reticle qualification generation={} result={} (native draw retained).",sample.generation,reason);
+                if (!cache.lastQualificationReport || now-cache.lastQualificationReport>=5000) {
+                    logger::info("Generic reticle qualification generation={} result={} (native draw retained).",sample.generation,reason);
+                    cache.lastQualificationReport=now;
+                }
                 return false;
             };
-            if (cache.status==QualificationCache::Status::Ready) return true;
-            if (cache.status==QualificationCache::Status::Rejected) { s.stage.store(Stage::Unsupported,std::memory_order_relaxed);return false; }
             s.stage.store(Stage::Qualifying,std::memory_order_relaxed);
             if (cache.nextCopy<optic.count) {
                 const auto i=cache.nextCopy++;
@@ -583,6 +629,7 @@ namespace rock_emitters
                 s.bindShape(reinterpret_cast<void*>(s.renderer),optic.shapes[0]->GetRuntimeData().rendererData,0,0);
                 copy.fullPrecision=(id.descriptor & (std::uint64_t(RE::BSGraphics::Vertex::VF_FULLPREC)<<44))!=0;
                 copy.uvOffset=UINT((id.descriptor>>6)&0x3C);
+                if (!vb || !ib || !copy.stride) return reject("buffers-not-ready",true);
                 const auto& descriptor=optic.shapes[i]->GetRuntimeData().vertexDesc;
                 copy.hasColor=i==0 && (id.flags&(1ull<<37))!=0;
                 if (copy.hasColor) {
@@ -591,11 +638,12 @@ namespace rock_emitters
                         copy.colorOffset<copy.uvOffset+4 || copy.colorOffset+4>copy.stride)
                         return reject("invalid-reticle-color-layout");
                 }
-                if (!vb || !ib || format!=DXGI_FORMAT_R16_UINT || copy.stride!=((id.descriptor&15)*4) ||
+                if (format!=DXGI_FORMAT_R16_UINT || copy.stride!=((id.descriptor&15)*4) ||
                     copy.stride<(copy.fullPrecision?16u:8u) || (i==0 && (copy.uvOffset<(copy.fullPrecision?16u:8u) || copy.uvOffset+4>copy.stride)) ||
-                    !copy.vertices.begin(device,context,vb.Get(),offset,copy.stride*id.vertices) ||
-                    !copy.indices.begin(device,context,ib.Get(),indexOffset,id.triangles*6)) return reject("unsupported-buffer-layout");
-                copy.decoded.resize(id.vertices);copy.triangles.resize(id.triangles*3);
+                    copy.stride*id.vertices>ReticleMeshReadback::maximumBytes) return reject("unsupported-buffer-layout");
+                if (!copy.vertices.begin(device,context,vb.Get(),offset,copy.stride*id.vertices) ||
+                    !copy.indices.begin(device,context,ib.Get(),indexOffset,id.triangles*6)) return reject("buffer-copy-unavailable",true);
+                copy.localVertices.resize(id.vertices);copy.decoded.resize(id.vertices);copy.triangles.resize(id.triangles*3);
                 return false;
             }
             using Poll=ReticleMeshReadback::Poll;
@@ -615,22 +663,33 @@ namespace rock_emitters
                             if (copy.fullPrecision) std::memcpy(&p,data,sizeof(p));
                             else { std::array<DirectX::PackedVector::HALF,4> half{};std::memcpy(half.data(),data,8);
                                 p={DirectX::PackedVector::XMConvertHalfToFloat(half[0]),DirectX::PackedVector::XMConvertHalfToFloat(half[1]),DirectX::PackedVector::XMConvertHalfToFloat(half[2])}; }
-                            copy.decoded[v].position=point(transformPoint(cache.identities[i].local,p));
+                            copy.localVertices[v].position=point(p);
                             if (i==0) { std::array<DirectX::PackedVector::HALF,2> uv{};std::memcpy(uv.data(),data+copy.uvOffset,4);
-                                copy.decoded[v].u=DirectX::PackedVector::XMConvertHalfToFloat(uv[0]);copy.decoded[v].v=DirectX::PackedVector::XMConvertHalfToFloat(uv[1]); }
+                                copy.localVertices[v].u=DirectX::PackedVector::XMConvertHalfToFloat(uv[0]);copy.localVertices[v].v=DirectX::PackedVector::XMConvertHalfToFloat(uv[1]); }
                         }
                         return true;
                     });
                     if (result==Poll::Failed) return reject(colorResult==reticle_vertex_color::Result::Varying ?
-                        "varying-reticle-vertex-colour" : "vertex-readback-failed");
+                        "varying-reticle-vertex-colour" : "vertex-readback-failed",
+                        colorResult==reticle_vertex_color::Result::Uniform);
                     if (result==Poll::Pending) return false;
                     copy.vertexReady=true;copy.vertices.reset();
                 }
                 if (!copy.indexReady) {
                     const auto result=copy.indices.inspect(context,[&](const std::byte* bytes) { std::memcpy(copy.triangles.data(),bytes,copy.triangles.size()*2);return true; });
-                    if (result==Poll::Failed) return reject("index-readback-failed");
+                    if (result==Poll::Failed) return reject("index-readback-failed",true);
                     if (result==Poll::Pending) return false;
                     copy.indexReady=true;copy.indices.reset();
+                }
+            }
+            cache.buffersReady=true;
+            cache.identities=optic.identities;
+            for (std::size_t i=0;i<optic.count;++i) {
+                auto& copy=cache.copies[i];
+                for (std::size_t v=0;v<copy.localVertices.size();++v) {
+                    copy.decoded[v]=copy.localVertices[v];
+                    const auto& p=copy.localVertices[v].position;
+                    copy.decoded[v].position=point(transformPoint(optic.identities[i].local,{p.x,p.y,p.z}));
                 }
             }
             std::array<qualification::Mesh,qualification::maximumMeshes> meshes{};
@@ -647,13 +706,17 @@ namespace rock_emitters
             const auto result=qualification::qualify({meshes.data(),optic.count},cache.frame,localForward);
             if (result!=qualification::Result::Ready) return reject(qualification::name(result));
             cache.status=QualificationCache::Status::Ready;
-            if (cache.copies[0].hasColor) {
+            if (cache.copies[0].hasColor && !cache.lastQualificationReport) {
                 const auto& color=cache.copies[0].vertexTint;
                 logger::info("Reticle uniform vertex color generation={} rgba=({:.3f},{:.3f},{:.3f},{:.3f}).",
                     sample.generation,color[0],color[1],color[2],color[3]);
             }
-            logger::info("Generic reticle qualification generation={} result=ready meshes={} reticle='{}' lens='{}'.",
-                sample.generation,optic.count,optic.shapes[0]->name.c_str(),optic.shapes[cache.frame.lensMesh]->name.c_str());
+            if (!cache.lastQualificationReport || now-cache.lastQualificationReport>=5000) {
+                logger::info("Generic reticle qualification generation={} result=ready meshes={} reticle='{}' aperture='{}' apertureSource={}.",
+                    sample.generation,optic.count,optic.shapes[0]->name.c_str(),optic.shapes[cache.frame.lensMesh]->name.c_str(),
+                    cache.frame.lensMesh==0 ? "reticle-surface" : "glass");
+                cache.lastQualificationReport=now;
+            }
             return true;
         }
 
@@ -1228,12 +1291,24 @@ namespace rock_emitters
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* root = player ? s.firstPerson(player, true) : nullptr;
         const auto skeletonWitness = reinterpret_cast<std::uintptr_t>(root);
-        if (s.selectedGeneration != generation || s.selectedSkeleton != skeletonWitness) {
-            s.selectedReticles = root ? selectReticles(root) : std::array<std::uintptr_t,kMaximumReticles>{};
+        const bool identityChanged=s.selectedGeneration != generation || s.selectedSkeleton != skeletonWitness;
+        const auto now=GetTickCount64();
+        if (identityChanged || now>=s.nextSelectionRefresh) {
+            SelectionInfo info{};
+            const auto selected=root ? selectReticles(root,info) : std::array<std::uintptr_t,kMaximumReticles>{};
+            const bool changed=selected!=s.selectedReticles;
+            s.selectedReticles=selected;
             s.selectedGeneration = generation;
             s.selectedSkeleton = skeletonWitness;
-            logger::info("Corrected reticle selection generation={} candidates={}",generation,std::count_if(s.selectedReticles.begin(),s.selectedReticles.end(),[](auto value){return value!=0;}));
-            if (s.selectedReticles[0]) s.stage.store(Stage::AwaitingPass, std::memory_order_relaxed);
+            s.nextSelectionRefresh=now+500;
+            if (identityChanged || changed || info!=s.lastSelectionInfo) {
+                logger::info("Corrected reticle selection generation={} candidates={} root='{}' visited={} shapes={} namedReticles={} truncated={}.",
+                    generation,std::count_if(selected.begin(),selected.end(),[](auto value){return value!=0;}),
+                    nodeName(root),info.visited,info.shapes,info.namedReticles,info.truncated);
+                if (identityChanged || changed)
+                    s.stage.store(selected[0] ? Stage::AwaitingPass : Stage::NoSample, std::memory_order_relaxed);
+            }
+            s.lastSelectionInfo=info;
         }
         std::unique_lock lock(s.sampleMutex, std::try_to_lock);
         if (!lock.owns_lock() || !root || !s.selectedReticles[0] || !frame.current()) return;
@@ -1255,11 +1330,12 @@ namespace rock_emitters
         const auto stage = s.stage.load(std::memory_order_relaxed);
         const auto now = GetTickCount64();
         if ((stage != s.lastReported || s.selectedReticles[0]) && now - s.lastReportTime >= 5000) {
-            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={} packetReroutes={} techniqueRecoveries={} lastRejectedShader=0x{:X}.",
+            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={} packetReroutes={} techniqueRecoveries={} geometryReloads={} poseRefits={} lastRejectedShader=0x{:X}.",
                 stageName(stage), s.selectedGeneration, s.hookThreads.load(std::memory_order_relaxed),
                 s.reticlePasses.load(std::memory_order_relaxed), s.selectedPasses.load(std::memory_order_relaxed),
                 s.effectPasses.load(std::memory_order_relaxed), s.draws.load(std::memory_order_relaxed),
                 s.packetReroutes.load(std::memory_order_relaxed), s.techniqueRecoveries.load(std::memory_order_relaxed),
+                s.geometryReloads.load(std::memory_order_relaxed),s.poseRefits.load(std::memory_order_relaxed),
                 s.rejectedShaderVtable.load(std::memory_order_relaxed));
             s.lastReported = stage; s.lastReportTime = now;
         }

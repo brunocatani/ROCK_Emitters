@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.5.2)
+set(VERSION 0.6.0)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -101,6 +101,7 @@ target_link_libraries(ROCK_Emitters_CrashCapture PRIVATE dbghelp.lib)
 add_library(ROCKEmittersCore STATIC
   "${SOURCE_DIR}/runtime/ReticleQualification.cpp"
   "${SOURCE_DIR}/runtime/ReticleQualification.h"
+  "${SOURCE_DIR}/runtime/ReticleCachePolicy.h"
   "${SOURCE_DIR}/runtime/ReticlePolicy.cpp"
   "${SOURCE_DIR}/runtime/ReticlePolicy.h"
   "${SOURCE_DIR}/runtime/LaserDotPolicy.cpp"
