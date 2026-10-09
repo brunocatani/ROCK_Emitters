@@ -1,9 +1,11 @@
 #include "runtime/LaserDotPolicy.h"
+#include "runtime/LaserAppearance.h"
 #include "runtime/MuzzleRayPolicy.h"
 
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <utility>
 
 namespace
 {
@@ -143,10 +145,31 @@ int main()
             !resolveDistanceEmissionScale(
                 200.0f,
                 8.0f,
-                17.0f,
+                std::numeric_limits<float>::max(),
                 emissionScale),
         "Invalid distance or emission bounds must fail closed.",
         ok);
+
+    // HDR tuning must remain finite, continuous and nonincreasing with
+    // distance, including values above the old 16x presentation ceiling.
+    for (const auto limits : {std::pair{8.0f,16.0f},std::pair{32.0f,64.0f},std::pair{42.0f,120.0f}}) {
+        float previous=limits.second;
+        for(float distance=0;distance<=4096;distance+=17) {
+            expect(resolveDistanceEmissionScale(distance,limits.first,limits.second,emissionScale) &&
+                std::isfinite(emissionScale) && emissionScale>=limits.first && emissionScale<=previous+1e-5f,
+                "Distance emission must stay bounded and continuous across near/far transitions.",ok);
+            previous=emissionScale;
+        }
+    }
+    using namespace rock_emitters::laser_appearance;
+    expect(parse("Green")==Color::Green && parse("rEd")==Color::Red && parse("PURPLE")==Color::Purple &&
+        !parse("gren") && !parse(""),"Live color names must accept documented values and reject typos.",ok);
+    for(const auto color : {Color::Red,Color::Green,Color::Purple}) {
+        const auto halo=rgb(color),core=rgb(color,0.85f);
+        for(std::size_t channel=0;channel<3;++channel)
+            expect(halo[channel]>=0 && core[channel]>=halo[channel] && core[channel]<=1,
+                "Core whitening must preserve a finite palette without darkening a channel.",ok);
+    }
 
     LaserDotPose dotPose{};
     expect(

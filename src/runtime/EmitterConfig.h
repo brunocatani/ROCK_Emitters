@@ -1,5 +1,7 @@
 #pragma once
 
+#include "runtime/LaserAppearance.h"
+
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
@@ -22,10 +24,12 @@ namespace rock_emitters
         bool reticleVisibilityAssist{ true };
         float reticleBrightness{ 2.0f };
         float dotRadiusGame{ 0.55f };
-        float dotEmissionScale{ 8.0f };
-        float dotNearEmissionScale{ 16.0f };
+        float dotEmissionScale{ 32.0f };
+        float dotNearEmissionScale{ 64.0f };
         float dotSurfaceOffsetGame{ 0.05f };
-        float hitLightIntensity{ 2.0f };
+        float hitLightIntensity{ 6.0f };
+        float hitLightRadiusGame{ 96.0f };
+        laser_appearance::Color laserColor{ laser_appearance::Color::Red };
         float hitLightSurfaceOffsetGame{ 0.75f };
     };
 
@@ -73,10 +77,12 @@ namespace rock_emitters
         std::atomic_bool _reticleVisibilityAssist{ true };
         std::atomic<float> _reticleBrightness{ 2.0f };
         std::atomic<float> _dotRadiusGame{ 0.55f };
-        std::atomic<float> _dotEmissionScale{ 8.0f };
-        std::atomic<float> _dotNearEmissionScale{ 16.0f };
+        std::atomic<float> _dotEmissionScale{ 32.0f };
+        std::atomic<float> _dotNearEmissionScale{ 64.0f };
         std::atomic<float> _dotSurfaceOffsetGame{ 0.05f };
-        std::atomic<float> _hitLightIntensity{ 2.0f };
+        std::atomic<float> _hitLightIntensity{ 6.0f };
+        std::atomic<float> _hitLightRadiusGame{ 96.0f };
+        std::atomic<laser_appearance::Color> _laserColor{ laser_appearance::Color::Red };
         std::atomic<float>
             _hitLightSurfaceOffsetGame{ 0.75f };
         bool _initialized{ false };

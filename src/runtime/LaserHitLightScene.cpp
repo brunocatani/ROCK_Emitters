@@ -44,7 +44,7 @@ namespace rock_emitters
             std::array<std::byte, 0x160> avObject;
             RE::NiColor ambient;
             RE::NiColor diffuse;
-            RE::NiColor specular;
+            RE::NiPoint3 radiusGame;
             float dimmer;
             std::array<std::byte, 0x08> pad188;
             RE::NiBound modelBound;
@@ -61,7 +61,7 @@ namespace rock_emitters
         static_assert(
             offsetof(Fo4VrPointLightLayout, diffuse) == 0x16C);
         static_assert(
-            offsetof(Fo4VrPointLightLayout, specular) == 0x178);
+            offsetof(Fo4VrPointLightLayout, radiusGame) == 0x178);
         static_assert(
             offsetof(Fo4VrPointLightLayout, dimmer) == 0x184);
         static_assert(
@@ -163,7 +163,7 @@ namespace rock_emitters
             auto* layout = pointLightLayout(light);
             layout->ambient = { 0.0f, 0.0f, 0.0f };
             layout->diffuse = { 1.0f, 0.012f, 0.0f };
-            layout->specular = { 1.0f, 0.04f, 0.005f };
+            layout->radiusGame = {96.0f,96.0f,96.0f};
             layout->dimmer = intensity;
 
             // Match the native NiPointLight and the inspected weapon-light
@@ -229,9 +229,8 @@ namespace rock_emitters
         if (directional) {
             auto* layout = pointLightLayout(light.get());
             layout->diffuse = {1.0f, 1.0f, 1.0f};
-            // Native LIGH creation (0x306E8E..0x306EBB) uses these three
-            // nominal specular fields as the light's spatial radii.
-            layout->specular = {3500.0f, 3500.0f, 3500.0f};
+            // Native LIGH creation and renderer agree: +0x178 is radius.
+            layout->radiusGame = {3500.0f, 3500.0f, 3500.0f};
         }
         light->name = RE::BSFixedString(directional ? "ROCK_WeaponFlashlight" : "ROCK_LaserHitLight");
         light->fadeAmount = 1.0f;
@@ -333,9 +332,11 @@ namespace rock_emitters
     bool LaserHitLightScene::show(
         const laser_dot_policy::LaserDotPose& pose,
         const float intensity,
-        const float surfaceOffsetGame) noexcept
+        const float surfaceOffsetGame, const float radiusGame,
+        const laser_appearance::Color color) noexcept
     {
-        if (!std::isfinite(intensity) ||
+        if (!std::isfinite(radiusGame) || radiusGame<1.0f || radiusGame>512.0f ||
+            !std::isfinite(intensity) ||
             intensity <= 0.0f ||
             !std::isfinite(surfaceOffsetGame) ||
             surfaceOffsetGame < 0.0f ||
@@ -374,6 +375,13 @@ namespace rock_emitters
             return false;
         }
 
+        // +0x178 is the native attenuation extent, not an RGB/specular tint.
+        // Keep it isotropic and independent of the angular marker footprint.
+        const auto rgb=laser_appearance::rgb(color);
+        const auto radius=laser_appearance::radii(radiusGame);
+        auto* layout=pointLightLayout(_light.get());
+        layout->diffuse={rgb[0],rgb[1],rgb[2]};
+        layout->radiusGame={radius[0],radius[1],radius[2]};
         setPointLightDimmer(_light.get(), intensity);
         _light->local = local;
         RE::NiUpdateData updateData{};

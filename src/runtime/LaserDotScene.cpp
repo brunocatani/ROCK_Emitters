@@ -55,7 +55,8 @@ namespace rock_emitters
         struct SphereLayer
         {
             float radius;
-            RE::NiColorA color;
+            float alpha;
+            float whiten;
         };
 
         /*
@@ -65,20 +66,10 @@ namespace rock_emitters
          * remains compact at the default configured scale, while only the
          * inner shells concentrate enough energy to bloom.
          */
-        constexpr std::array<SphereLayer, kSphereLayerCount>
-            kSphereLayers{
-            SphereLayer{
-                1.0f,
-                { 1.0f, 0.015f, 0.0f, 0.075f },
-            },
-            SphereLayer{
-                0.42f,
-                { 1.0f, 0.16f, 0.02f, 0.275f },
-            },
-            SphereLayer{
-                0.14f,
-                { 1.0f, 0.92f, 0.72f, 0.5f },
-            },
+        constexpr std::array<SphereLayer, kSphereLayerCount> kSphereLayers{
+            SphereLayer{1.0f, 0.075f, 0.0f},
+            SphereLayer{0.42f, 0.275f, 0.10f},
+            SphereLayer{0.14f, 0.50f, 0.85f},
         };
 
         struct SphereMesh
@@ -111,7 +102,7 @@ namespace rock_emitters
                 !shaderProperty->material ||
                 !std::isfinite(emissionScale) ||
                 emissionScale < 1.0f ||
-                emissionScale > 16.0f) {
+                emissionScale > laser_appearance::maximumEmission) {
                 return false;
             }
             auto* materialBytes =
@@ -159,7 +150,7 @@ namespace rock_emitters
                 emissionScale);
         }
 
-        [[nodiscard]] SphereMesh buildSphereMesh() noexcept
+        [[nodiscard]] SphereMesh buildSphereMesh(laser_appearance::Color color) noexcept
         {
             SphereMesh mesh{};
             std::size_t output = 0;
@@ -167,6 +158,8 @@ namespace rock_emitters
                  layerIndex < kSphereLayers.size();
                  ++layerIndex) {
                 const auto& layer = kSphereLayers[layerIndex];
+                const auto rgb=laser_appearance::rgb(color,layer.whiten);
+                const RE::NiColorA layerColor{rgb[0],rgb[1],rgb[2],layer.alpha};
                 const std::size_t base =
                     layerIndex * kSphereVerticesPerLayer;
                 const std::size_t top = base;
@@ -178,7 +171,7 @@ namespace rock_emitters
                     layer.radius,
                 };
                 mesh.textureCoordinates[top] = { 0.5f, 0.0f };
-                mesh.colors[top] = layer.color;
+                mesh.colors[top] = layerColor;
 
                 for (std::size_t stack = 1;
                      stack < kSphereStacks;
@@ -217,7 +210,7 @@ namespace rock_emitters
                                 static_cast<float>(
                                     kSphereStacks),
                         };
-                        mesh.colors[vertex] = layer.color;
+                        mesh.colors[vertex] = layerColor;
                     }
                 }
 
@@ -227,7 +220,7 @@ namespace rock_emitters
                     -layer.radius,
                 };
                 mesh.textureCoordinates[bottom] = { 0.5f, 1.0f };
-                mesh.colors[bottom] = layer.color;
+                mesh.colors[bottom] = layerColor;
 
                 const std::size_t firstRing = base + 1;
                 for (std::size_t segment = 0;
@@ -344,9 +337,9 @@ namespace rock_emitters
     }
 
     bool LaserDotScene::ensureShape(
-        const float emissionScale) noexcept
+        const float emissionScale, const laser_appearance::Color color) noexcept
     {
-        if (_shape) {
+        if (_shape && _color==color) {
             return true;
         }
 
@@ -367,7 +360,7 @@ namespace rock_emitters
             return false;
         }
 
-        auto mesh = buildSphereMesh();
+        auto mesh = buildSphereMesh(color);
         RE::NiPointer<RE::BSTriShape> shape{
             createTriShape(
                 manager,
@@ -456,7 +449,11 @@ namespace rock_emitters
         shape->fadeAmount = 1.0f;
         setMaterialNeedsUpdate(shape.get(), true);
         fo4vr_scene::setAppCulled(shape.get(), true);
+        // Rebuild only on an explicit color change. Keep the current scene
+        // intact until its replacement mesh/material has been constructed.
+        reset();
         _shape = std::move(shape);
+        _color = color;
         _emissionScale = emissionScale;
         _factoryFailureLogged = false;
         logger::info(
@@ -476,7 +473,7 @@ namespace rock_emitters
         if (!_shape ||
             !std::isfinite(emissionScale) ||
             emissionScale < 1.0f ||
-            emissionScale > 16.0f) {
+            emissionScale > laser_appearance::maximumEmission) {
             return false;
         }
         if (_emissionScale == emissionScale) {
@@ -547,9 +544,9 @@ namespace rock_emitters
 
     bool LaserDotScene::show(
         const laser_dot_policy::LaserDotPose& pose,
-        const float emissionScale) noexcept
+        const float emissionScale, const laser_appearance::Color color) noexcept
     {
-        if (!ensureShape(emissionScale) ||
+        if (!ensureShape(emissionScale,color) ||
             !updateMaterialEmissionScale(emissionScale) ||
             !ensureAttached()) {
             hide();

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "runtime/LaserDotPolicy.h"
+#include "runtime/LaserAppearance.h"
 
 #include "RE/NetImmerse/NiAVObject.h"
 #include "RE/NetImmerse/NiNode.h"
@@ -16,7 +17,9 @@ namespace rock_emitters
         [[nodiscard]] bool show(
             const laser_dot_policy::LaserDotPose& pose,
             float intensity,
-            float surfaceOffsetGame) noexcept;
+            float surfaceOffsetGame,
+            float radiusGame,
+            laser_appearance::Color color) noexcept;
         void hide() noexcept;
         void reset() noexcept;
         [[nodiscard]] bool showFlashlight(const RE::NiTransform& world, float intensity) noexcept;

@@ -562,7 +562,8 @@ namespace rock_emitters
                     if (!emissionScaleValid ||
                         !_laserDot.show(
                             hitPose,
-                            effectiveEmissionScale)) {
+                            effectiveEmissionScale,
+                            settings.laserColor)) {
                         if (logDiagnosticOnce(
                                 kDiagnosticDotSceneRejected)) {
                             logger::warn(
@@ -615,7 +616,9 @@ namespace rock_emitters
                                hitPose,
                                settings.hitLightIntensity,
                                settings
-                                   .hitLightSurfaceOffsetGame)) {
+                                   .hitLightSurfaceOffsetGame,
+                               settings.hitLightRadiusGame,
+                               settings.laserColor)) {
                     if (logDiagnosticOnce(
                             kDiagnosticHitLightSceneRejected)) {
                         logger::warn(
@@ -636,10 +639,12 @@ namespace rock_emitters
                     logger::info(
                         "Laser trace stage=hit-light-visible "
                         "hitDistance={:.3f} intensity={:.3f} "
-                        "surfaceOffset={:.3f}.",
+                        "surfaceOffset={:.3f} radius={:.3f} color={}.",
                         raycast.hitDistanceGame,
                         settings.hitLightIntensity,
-                        settings.hitLightSurfaceOffsetGame);
+                        settings.hitLightSurfaceOffsetGame,
+                        settings.hitLightRadiusGame,
+                        laser_appearance::name(settings.laserColor));
                 }
             }
         } else {

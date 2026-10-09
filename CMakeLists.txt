@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.7.0)
+set(VERSION 0.7.1)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")

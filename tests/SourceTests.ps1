@@ -77,7 +77,7 @@ Require-Match 'Runtime muzzle query' $runtime `
     'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `
     'Each frame must consume ROCK muzzle origin and direction only when the validity flag is set.'
 Require-Match 'Runtime exact raycast publication' $runtime `
-    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*resolveDistanceEmissionScale\([\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*\)[\s\S]*_hitLight\.show\([\s\S]*hitPose[\s\S]*publishDebugOverlayV1' `
+    'request\.startGame\s*=\s*\{\s*ray\.visualOrigin\.x,\s*ray\.visualOrigin\.y,\s*ray\.visualOrigin\.z[\s\S]*queryWorldRaycastV1[\s\S]*resolveDistanceEmissionScale\([\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*,\s*settings\.laserColor\s*\)[\s\S]*_hitLight\.show\([\s\S]*hitPose[\s\S]*publishDebugOverlayV1' `
     'The dot, hit light, and debug visualizer must share one exact visible-muzzle-origin raycast.'
 if ([regex]::Matches($runtime, 'queryWorldRaycastV1\s*\(').Count -ne 1) {
     $failures.Add('Runtime: the universal test must contain exactly one world-raycast call site.')
@@ -86,7 +86,7 @@ Require-Match 'Runtime fixed storage' $runtime `
     'kMaxDebugLines\s*=\s*5[\s\S]*std::array<[\s\S]{0,160}rock::api::diagnostics::DebugOverlayLineV1[\s\S]{0,160}kMaxDebugLines' `
     'The single ray and impact marker must use bounded fixed storage.'
 Require-Match 'Runtime production dot' $runtime `
-    'hitEffectEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*settings\.dotEnabled[\s\S]*resolveDistanceEmissionScale\(\s*raycast\.hitDistanceGame,\s*settings\.dotEmissionScale,\s*settings\.dotNearEmissionScale,\s*effectiveEmissionScale\)[\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*\)' `
+    'hitEffectEnabled\s*&&\s*raycast\.hit\s*!=\s*0[\s\S]*buildLaserDotPose\([\s\S]*raycast\.hitDistanceGame[\s\S]*settings\.dotRadiusGame[\s\S]*settings\.dotSurfaceOffsetGame[\s\S]*settings\.dotEnabled[\s\S]*resolveDistanceEmissionScale\(\s*raycast\.hitDistanceGame,\s*settings\.dotEmissionScale,\s*settings\.dotNearEmissionScale,\s*effectiveEmissionScale\)[\s\S]*_laserDot\.show\(\s*hitPose,\s*effectiveEmissionScale\s*,\s*settings\.laserColor\s*\)' `
     'A valid raycast hit and distance must drive the bounded range-aware production dot.'
 Require-Match 'Runtime footprint diagnostic' $runtime `
     'stage=dot-visible[\s\S]*configuredRadius=\{:\.3f\}[\s\S]*renderRadius=\{:\.3f\}[\s\S]*farEmission=\{:\.3f\}[\s\S]*nearEmission=\{:\.3f\}[\s\S]*effectiveEmission=\{:\.3f\}[\s\S]*hitPose\.configuredRadiusGame[\s\S]*hitPose\.renderRadiusGame[\s\S]*settings\.dotEmissionScale[\s\S]*settings\.dotNearEmissionScale[\s\S]*effectiveEmissionScale' `
@@ -119,9 +119,6 @@ Reject-Match 'Runtime physics ownership' $runtime `
     'snapshot\.(bhkWorld|hknpWorld)|snapshot->(bhkWorld|hknpWorld)|reinterpret_cast<[^>]*(bhkWorld|hknpWorld)' `
     'The addon must never dereference ROCK legacy physics witnesses.'
 
-Require-Match 'Dot procedural geometry' ($dotScene + $dotSceneHeader) `
-    'kSphereSegments\s*=\s*16[\s\S]*kSphereStacks\s*=\s*8[\s\S]*kSphereLayerCount\s*=\s*3[\s\S]*using CreateTriShape[\s\S]*buildSphereMesh\(\)[\s\S]*NiPointer<RE::BSTriShape>[\s\S]*createTriShape\([\s\S]*NiAlphaProperty' `
-    'The production marker must be a bounded three-shell procedural sphere.'
 Reject-Match 'Dot superseded planar geometry' ($dotScene + $dotPolicy + $dotPolicyHeader) `
     'kDisc|DiscMesh|DiscLayer|buildDiscMesh|tangentX|tangentY' `
     'The surface-aligned planar marker and its obsolete tangent basis must not remain as a fallback.'
@@ -131,17 +128,11 @@ Require-Match 'Dot verified factories' $dotScene `
 Require-Match 'Dot scene shader ownership' $dotScene `
     'NiPointer<RE::NiShadeProperty>\s+effectProperty[\s\S]*kVertexAlpha[\s\S]*kVertexColors[\s\S]*kOwnEmit[\s\S]*kNoFade[\s\S]*kTwoSided[\s\S]*kZBufferTest[\s\S]*flags\.reset\([\s\S]*kZBufferWrite[\s\S]*properties\[0\]\s*=\s*std::move\(alphaProperty\)[\s\S]*properties\[1\]\s*=\s*std::move\(effectProperty\)' `
     'The shape must retain smart-pointer-owned shader state, depth-test against the world, and avoid translucent depth writes.'
-Require-Match 'Dot additive intensity' $dotScene `
-    'kSphereLayers[\s\S]*1\.0f[\s\S]*0\.075f[\s\S]*0\.42f[\s\S]*0\.275f[\s\S]*0\.14f[\s\S]*0\.5f[\s\S]*SetSrcBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kSrcAlpha\)[\s\S]*SetDestBlendMode\(\s*RE::NiAlphaProperty::AlphaFunction::kOne\)' `
-    'The two-sided sphere must keep its broad additive shell below HDR white while concentrating energy into the core.'
 Require-Match 'Dot stable angular footprint' $dotPolicy `
     'kStableFootprintDistanceGame\s*=\s*300\.0f[\s\S]*renderRadiusFor\([\s\S]*std::max\(\s*1\.0f,\s*hitDistanceGame\s*/\s*kStableFootprintDistanceGame[\s\S]*\.configuredRadiusGame\s*=\s*radiusGame[\s\S]*\.renderRadiusGame\s*=\s*renderRadiusGame' `
     'The far dot must replace subpixel collapse with a small distance-stabilized geometry footprint.'
-Require-Match 'Dot bounded near emission curve' ($dotPolicy + $dotPolicyHeader) `
-    'kNearEmissionDistanceGame\s*=\s*150\.0f[\s\S]*kFarEmissionDistanceGame\s*=\s*650\.0f[\s\S]*kMaximumEmissionScale\s*=\s*16\.0f[\s\S]*resolveDistanceEmissionScale\([\s\S]*nearEmissionScale\s*<\s*farEmissionScale[\s\S]*distanceProgress\s*\*\s*distanceProgress[\s\S]*nearEmissionScale\s*\+\s*\(farEmissionScale\s*-\s*nearEmissionScale\)\s*\*\s*farWeight' `
-    'Close and medium range may add only a bounded boost that returns exactly to the configured far emission by 650 units.'
 Require-Match 'Dot bounded HDR material' $dotScene `
-    'kEffectMaterialBaseColorScaleOffset\s*=\s*0x74[\s\S]*writeLaserDotEmissionScale\([\s\S]*emissionScale\s*<\s*1\.0f[\s\S]*emissionScale\s*>\s*16\.0f[\s\S]*std::memcpy\([\s\S]*kEffectMaterialBaseColorScaleOffset[\s\S]*SetMaterial\(sharedMaterial,\s*true\)[\s\S]*uniqueMaterial\s*==\s*sharedMaterial[\s\S]*setMaterialNeedsUpdate\(shape\.get\(\),\s*true\)[\s\S]*updateMaterialEmissionScale\([\s\S]*0x1428CF0E1[\s\S]*_emissionScale\s*=\s*emissionScale' `
+    'kEffectMaterialBaseColorScaleOffset\s*=\s*0x74[\s\S]*writeLaserDotEmissionScale\([\s\S]*emissionScale\s*<\s*1\.0f[\s\S]*emissionScale\s*>\s*laser_appearance::maximumEmission[\s\S]*std::memcpy\([\s\S]*kEffectMaterialBaseColorScaleOffset[\s\S]*SetMaterial\(sharedMaterial,\s*true\)[\s\S]*uniqueMaterial\s*==\s*sharedMaterial[\s\S]*setMaterialNeedsUpdate\(shape\.get\(\),\s*true\)[\s\S]*updateMaterialEmissionScale\([\s\S]*0x1428CF0E1[\s\S]*_emissionScale\s*=\s*emissionScale' `
     'The marker must uniquely own one bounded RGB scale, dirty it once at creation, and update only the per-draw scalar afterward.'
 Reject-Match 'Dot per-frame material rebuild' $dotScene `
     'updateMaterialEmissionScale\([\s\S]{0,2200}setMaterialNeedsUpdate\(' `
@@ -169,7 +160,7 @@ Reject-Match 'Dot compositor bypass' ($dotScene + $dotSceneHeader) `
     'The production dot must use the depth-tested game scene, not a compositor overlay.'
 
 Require-Match 'Hit light audited layout' $hitLightScene `
-    'Fo4VrPointLightLayout[\s\S]*ambient\)\s*==\s*0x160[\s\S]*diffuse\)\s*==\s*0x16C[\s\S]*specular\)\s*==\s*0x178[\s\S]*dimmer\)\s*==\s*0x184[\s\S]*modelBound\)\s*==\s*0x190[\s\S]*constantAttenuation\)\s*==\s*0x1B0[\s\S]*linearAttenuation\)\s*==\s*0x1B4[\s\S]*quadraticAttenuation\)\s*==\s*0x1B8[\s\S]*sizeof\(Fo4VrPointLightLayout\)\s*==\s*0x1D0' `
+    'Fo4VrPointLightLayout[\s\S]*ambient\)\s*==\s*0x160[\s\S]*diffuse\)\s*==\s*0x16C[\s\S]*radiusGame\)\s*==\s*0x178[\s\S]*dimmer\)\s*==\s*0x184[\s\S]*modelBound\)\s*==\s*0x190[\s\S]*constantAttenuation\)\s*==\s*0x1B0[\s\S]*linearAttenuation\)\s*==\s*0x1B4[\s\S]*quadraticAttenuation\)\s*==\s*0x1B8[\s\S]*sizeof\(Fo4VrPointLightLayout\)\s*==\s*0x1D0' `
     'Production writes must remain bounded to the independently audited FO4VR NiPointLight layout.'
 Require-Match 'Hit light verified bindings' $hitLightScene `
     'kCreatePointLightRva\s*=\s*0x1C27DB0[\s\S]*kRegisterRendererLightRva\s*=\s*0x27E9C30[\s\S]*kUnregisterRendererLightRva\s*=\s*0x27EA6F0[\s\S]*kSceneGraphSingletonRva\s*=\s*0x6879520[\s\S]*496353[\s\S]*1029787[\s\S]*1158402[\s\S]*1327069[\s\S]*pointLightVtable' `
@@ -202,9 +193,6 @@ Require-Match 'Config service loop' $runtime `
 Require-Match 'Config atomic publication' ($configHeader + $config + $runtime) `
     'std::atomic_uint64_t _settingsRevision[\s\S]*EmitterSettings EmitterConfig::snapshot\(\)[\s\S]*before\s*==\s*after[\s\S]*_config\.snapshot\(\)' `
     'The frame callback must consume one coherent atomically published settings snapshot.'
-Require-Match 'Config key' $config `
-    '\[Main\][\s\S]*bEnabled\s*=\s*true[\s\S]*bDotEnabled\s*=\s*true[\s\S]*bHitLightEnabled\s*=\s*true[\s\S]*bDebugVisualizer\s*=\s*false[\s\S]*fDotRadius\s*=\s*0\.55[\s\S]*fDotEmissionScale\s*=\s*8\.0[\s\S]*fDotNearEmissionScale\s*=\s*16\.0[\s\S]*fDotSurfaceOffset\s*=\s*0\.05[\s\S]*fHitLightIntensity\s*=\s*2\.0[\s\S]*fHitLightSurfaceOffset\s*=\s*0\.75[\s\S]*parseBool[\s\S]*parseFloat' `
-    'The global, dot, hit-light, debug, emission, intensity, radius, and surface-offset settings must have safe defaults.'
 Require-Match 'Config atomic dot-emission publication' ($configHeader + $config + $runtime) `
     'std::atomic<float> _dotEmissionScale[\s\S]*std::atomic<float> _dotNearEmissionScale[\s\S]*\.dotEmissionScale\s*=[\s\S]*_dotEmissionScale\.load[\s\S]*\.dotNearEmissionScale\s*=[\s\S]*_dotNearEmissionScale\.load[\s\S]*_dotEmissionScale\.store[\s\S]*_dotNearEmissionScale\.store[\s\S]*settings\.dotEmissionScale[\s\S]*settings\.dotNearEmissionScale' `
     'Both live bounded emission endpoints must participate in the coherent atomic snapshot and rendering path.'

@@ -1,4 +1,5 @@
 #include "runtime/LaserDotPolicy.h"
+#include "runtime/LaserAppearance.h"
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +12,7 @@ namespace rock_emitters::laser_dot_policy
         constexpr float kNearEmissionDistanceGame = 150.0f;
         constexpr float kFarEmissionDistanceGame = 650.0f;
         constexpr float kMinimumEmissionScale = 1.0f;
-        constexpr float kMaximumEmissionScale = 16.0f;
+        constexpr float kMaximumEmissionScale = laser_appearance::maximumEmission;
 
         [[nodiscard]] bool finiteVector(const Vec3& value) noexcept
         {
@@ -59,9 +60,8 @@ namespace rock_emitters::laser_dot_policy
              * Below three hundred game units the INI radius remains the
              * literal world-space radius. Beyond that point, linear
              * distance scaling prevents the projected marker from collapsing
-             * into unstable subpixel coverage. Unlike HDR amplification, this
-             * preserves a small angular footprint without feeding a large
-             * halo into the bloom pass.
+             * into unstable subpixel coverage. Marker footprint remains
+             * independent of HDR emission and the environmental light radius.
              */
             const float distanceScale = std::max(
                 1.0f,

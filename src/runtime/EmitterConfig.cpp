@@ -36,10 +36,13 @@ namespace rock_emitters
             "bHitLightEnabled = true\n"
             "bDebugVisualizer = false\n"
             "fDotRadius = 0.55\n"
-            "fDotEmissionScale = 8.0\n"
-            "fDotNearEmissionScale = 16.0\n"
+            "fDotEmissionScale = 32.0\n"
+            "fDotNearEmissionScale = 64.0\n"
             "fDotSurfaceOffset = 0.05\n"
-            "fHitLightIntensity = 2.0\n"
+            "fHitLightIntensity = 6.0\n"
+            "; Spill radius in game units; color: Red, Green or Purple.\n"
+            "fHitLightRadius = 96.0\n"
+            "sLaserColor = Red\n"
             "fHitLightSurfaceOffset = 0.75\n";
 
         [[nodiscard]] std::string trim(const std::string_view value)
@@ -180,6 +183,7 @@ namespace rock_emitters
             bool dotNearEmissionScaleSeen = false;
             bool dotSurfaceOffsetSeen = false;
             bool hitLightIntensitySeen = false;
+            bool hitLightRadiusSeen = false, laserColorSeen = false;
             bool hitLightSurfaceOffsetSeen = false;
             std::string line;
             std::size_t lineNumber = 0;
@@ -255,6 +259,15 @@ namespace rock_emitters
                         return std::nullopt;
                     }
                     enabledSeen = true;
+                } else if (equalsIgnoreCase(key,"fHitLightRadius")) {
+                    if(hitLightRadiusSeen || !parseFloat(value,settings.hitLightRadiusGame) || settings.hitLightRadiusGame<1.0f || settings.hitLightRadiusGame>512.0f) {
+                        error="duplicate or invalid [Main] fHitLightRadius (1..512)";return std::nullopt;
+                    }
+                    hitLightRadiusSeen=true;
+                } else if (equalsIgnoreCase(key,"sLaserColor")) {
+                    const auto color=laser_appearance::parse(value);
+                    if(laserColorSeen || !color) {error="duplicate or invalid [Main] sLaserColor (Red, Green or Purple)";return std::nullopt;}
+                    settings.laserColor=*color;laserColorSeen=true;
                 } else if (equalsIgnoreCase(key,"bWeaponEmitterControl")) {
                     if(weaponEmitterControlSeen || !parseBool(value,settings.weaponEmitterControl)) {error="duplicate or invalid bWeaponEmitterControl";return std::nullopt;}
                     weaponEmitterControlSeen=true;
@@ -348,10 +361,10 @@ namespace rock_emitters
                             value,
                             settings.dotEmissionScale) ||
                         settings.dotEmissionScale < 1.0f ||
-                        settings.dotEmissionScale > 16.0f) {
+                        settings.dotEmissionScale > laser_appearance::maximumEmission) {
                         error =
                             "[Main] fDotEmissionScale must be "
-                            "finite and within [1.0, 16.0]";
+                            "finite and within [1.0, 128.0]";
                         return std::nullopt;
                     }
                     dotEmissionScaleSeen = true;
@@ -368,10 +381,10 @@ namespace rock_emitters
                             value,
                             settings.dotNearEmissionScale) ||
                         settings.dotNearEmissionScale < 1.0f ||
-                        settings.dotNearEmissionScale > 16.0f) {
+                        settings.dotNearEmissionScale > laser_appearance::maximumEmission) {
                         error =
                             "[Main] fDotNearEmissionScale must be "
-                            "finite and within [1.0, 16.0]";
+                            "finite and within [1.0, 128.0]";
                         return std::nullopt;
                     }
                     dotNearEmissionScaleSeen = true;
@@ -508,6 +521,8 @@ namespace rock_emitters
                 .hitLightIntensity =
                     _hitLightIntensity.load(
                         std::memory_order_relaxed),
+                .hitLightRadiusGame = _hitLightRadiusGame.load(std::memory_order_relaxed),
+                .laserColor = _laserColor.load(std::memory_order_relaxed),
                 .hitLightSurfaceOffsetGame =
                     _hitLightSurfaceOffsetGame.load(
                         std::memory_order_relaxed),
@@ -553,6 +568,8 @@ namespace rock_emitters
         _dotSurfaceOffsetGame.store(
             settings.dotSurfaceOffsetGame,
             std::memory_order_relaxed);
+        _hitLightRadiusGame.store(settings.hitLightRadiusGame,std::memory_order_relaxed);
+        _laserColor.store(settings.laserColor,std::memory_order_relaxed);
         _hitLightIntensity.store(
             settings.hitLightIntensity,
             std::memory_order_relaxed);
@@ -605,6 +622,8 @@ namespace rock_emitters
         }
 
         publish(*parsed);
+        logger::info("Laser appearance color={} spillRadius={:.2f} intensity={:.2f} emissionNear={:.2f} emissionFar={:.2f}",
+            laser_appearance::name(parsed->laserColor),parsed->hitLightRadiusGame,parsed->hitLightIntensity,parsed->dotNearEmissionScale,parsed->dotEmissionScale);
         logger::info("Weapon emitter control={} flashlight={} intensity={:.2f}",parsed->weaponEmitterControl,parsed->flashlightEnabled,parsed->flashlightIntensity);
         _missingFileLogged = false;
         logger::info(
