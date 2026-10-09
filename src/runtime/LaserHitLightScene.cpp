@@ -182,8 +182,13 @@ namespace rock_emitters
     }
 
     bool LaserHitLightScene::ensureLight(
-        const float intensity) noexcept
+        const float intensity, const bool directional) noexcept
     {
+        if (directional && !_gobo) {
+            if (!_factoryFailureLogged) logger::error("Weapon flashlight gobo unavailable; data-ready preload did not produce a texture.");
+            _factoryFailureLogged=true;return false;
+        }
+        if (_light && _directional != directional) reset();
         if (_light && _rendererProxy && _sceneGraph) {
             return true;
         }
@@ -221,7 +226,14 @@ namespace rock_emitters
         }
 
         configurePointLight(light.get(), intensity);
-        light->name = RE::BSFixedString("ROCK_LaserHitLight");
+        if (directional) {
+            auto* layout = pointLightLayout(light.get());
+            layout->diffuse = {1.0f, 1.0f, 1.0f};
+            // Native LIGH creation (0x306E8E..0x306EBB) uses these three
+            // nominal specular fields as the light's spatial radii.
+            layout->specular = {3500.0f, 3500.0f, 3500.0f};
+        }
+        light->name = RE::BSFixedString(directional ? "ROCK_WeaponFlashlight" : "ROCK_LaserHitLight");
         light->fadeAmount = 1.0f;
         fo4vr_scene::setAppCulled(light.get(), true);
 
@@ -230,12 +242,42 @@ namespace rock_emitters
          * The third argument populates a separate descriptor flag; its
          * shadow-selector byte is hard-coded to zero by the wrapper.
          */
-        RE::NiPointer<RE::NiRefObject> rendererProxy{
-            bindings.registerRendererLight(
-                bindings.sceneGraph,
-                light.get(),
-                true)
-        };
+        RE::NiPointer<RE::NiRefObject> rendererProxy;
+        if (directional) {
+            // FO4VR 0x27E9CD0 descriptor, independently witnessed by native
+            // LIGH creation at 0x306A50 and cone registration at 0xC866A0.
+            // Use the engine cone proxy, not NiSpotLight (which it rejects).
+            struct Descriptor {
+                std::uint8_t dynamic{1}, shadows{1}, flag2{}, flag3{1}, flag4{1}, flag5{1};
+                std::uint16_t padding{};
+                float angle{0.785398163f}, falloff{1.0f}, nearDistance{20.0f}, shadowBias{0.05f}, range{3500.0f};
+                std::uint32_t pad1{};
+                std::uint64_t room{};
+                std::uint32_t flags{1};
+                std::uint32_t unknown28{};
+                float lodDimmer{1.0f};
+                std::uint32_t unknown30{}, unknown34{};
+                float unknown38{};
+                void* lensFlare{};
+                std::uint32_t geometryType{6}, pad3{};
+                void* gobo{};
+                std::array<std::byte,0x48> unused{};
+            } descriptor;
+            static_assert(offsetof(Descriptor,angle)==8 && offsetof(Descriptor,range)==0x18);
+            static_assert(offsetof(Descriptor,geometryType)==0x48 && offsetof(Descriptor,gobo)==0x50);
+            static_assert(sizeof(Descriptor)==0xA0);
+            descriptor.gobo=_gobo.get();
+            const auto address=REL::Offset(0x27E9CD0).address();
+            constexpr std::array<std::uint8_t,10> signature{0x48,0x89,0x6C,0x24,0x18,0x48,0x89,0x74,0x24,0x20};
+            if (std::memcmp(reinterpret_cast<const void*>(address),signature.data(),signature.size()) != 0) {
+                if (!_factoryFailureLogged) logger::error("Weapon flashlight cone registration signature rejected.");
+                _factoryFailureLogged=true;return false;
+            }
+            using RegisterCone = RE::NiRefObject* (*)(void*,RE::NiAVObject*,const Descriptor*);
+            rendererProxy.reset(reinterpret_cast<RegisterCone>(address)(bindings.sceneGraph,light.get(),&descriptor));
+        } else {
+            rendererProxy.reset(bindings.registerRendererLight(bindings.sceneGraph,light.get(),true));
+        }
         if (!rendererProxy) {
             if (!_factoryFailureLogged) {
                 logger::error(
@@ -246,13 +288,12 @@ namespace rock_emitters
             return false;
         }
 
+        _directional = directional;
         _sceneGraph = bindings.sceneGraph;
         _light = std::move(light);
         _rendererProxy = std::move(rendererProxy);
         _factoryFailureLogged = false;
-        logger::info(
-            "Created one persistent native non-shadow laser hit light "
-            "(NiPointLight + BSLight proxy).");
+        logger::info("Created persistent native {} light.",directional ? "weapon cone/shadow" : "laser impact");
         return true;
     }
 
@@ -341,6 +382,58 @@ namespace rock_emitters
         _light->previousWorld = _light->world;
         _light->fadeAmount = 1.0f;
         fo4vr_scene::setAppCulled(_light.get(), false);
+        return true;
+    }
+
+    void LaserHitLightScene::preloadFlashlightTexture() noexcept
+    {
+        if (_gobo) return;
+        // Same preload boundary and loader as the user-selected Immersive
+        // Flashlight Utils::loadGoboTexture. Never load assets from a frame.
+        const auto address=REL::Offset(0x27F5520).address();
+        constexpr std::array<std::uint8_t,8> signature{0x48,0x89,0x5C,0x24,0x10,0x55,0x56,0x57};
+        if(std::memcmp(reinterpret_cast<const void*>(address),signature.data(),signature.size())!=0) {
+            logger::error("Weapon flashlight texture loader signature rejected.");return;
+        }
+        using LoadTexture=void(*)(const char*,bool,RE::NiTexture*&,bool,std::uint32_t,bool);
+        RE::NiTexture* loaded=nullptr;
+        reinterpret_cast<LoadTexture>(address)("data\\Textures\\ROCK_Emitters\\WeaponFlashlight.dds",true,loaded,false,0,false);
+        // The loader transfers one reference through its output. The renderer
+        // takes its own reference at registration (0x27E9F1E..0x27E9F55).
+        if(loaded) {
+            _gobo.reset(loaded);loaded->DecRefCount();
+            _gobo->flags &= ~0x40u;
+        }
+        logger::info("Weapon flashlight reference gobo preloaded={}",bool(_gobo));
+    }
+
+    bool LaserHitLightScene::readNativeDimmer(RE::NiAVObject* light, float& out) noexcept
+    {
+        if (!light || *reinterpret_cast<std::uintptr_t*>(light) != REL::Relocation<std::uintptr_t>{kPointLightVtableId}.address()) return false;
+        out=pointLightLayout(light)->dimmer;
+        return std::isfinite(out);
+    }
+
+    bool LaserHitLightScene::writeNativeDimmer(RE::NiAVObject* light, float value) noexcept
+    {
+        float current{};
+        if (!std::isfinite(value) || !readNativeDimmer(light,current)) return false;
+        pointLightLayout(light)->dimmer=value;return true;
+    }
+
+    bool LaserHitLightScene::showFlashlight(const RE::NiTransform& world, float intensity) noexcept
+    {
+        if (!std::isfinite(intensity) || intensity<=0 || !fo4vr_scene::finiteTransform(world) ||
+            !ensureLight(intensity,true) || !ensureAttached()) { hide();return false; }
+        const auto local=fo4vr_scene::worldToParentLocal(_parent->world,world);
+        if (!fo4vr_scene::finiteTransform(local)) { hide();return false; }
+        _light->local=local;
+        setPointLightDimmer(_light.get(),intensity);
+        RE::NiUpdateData update{};
+        _light->UpdateWorldData(&update);
+        fo4vr_scene::updateWorldBound(_light.get());
+        _light->previousWorld=_light->world;_light->fadeAmount=1.0f;
+        fo4vr_scene::setAppCulled(_light.get(),false);
         return true;
     }
 

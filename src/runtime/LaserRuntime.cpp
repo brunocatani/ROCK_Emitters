@@ -160,10 +160,12 @@ namespace rock_emitters
         try {
             runtime->processFrame(*snapshot);
         } catch (const std::exception& error) {
+            runtime->resetAccessories();runtime->hideHitEffects();
             logger::error(
                 "Muzzle-ray frame failed: {}.",
                 error.what());
         } catch (...) {
+            runtime->resetAccessories();runtime->hideHitEffects();
             logger::error(
                 "Muzzle-ray frame failed with an unknown exception.");
         }
@@ -203,6 +205,76 @@ namespace rock_emitters
         _overlayPublished = false;
     }
 
+    void LaserRuntime::resetAccessories() noexcept
+    {
+        if (_triggerClaimed && _rock.input()) (void)_rock.input()->clearSupportTrigger(_rock.owner());
+        _triggerClaimed=false;_triggerHand=rock::api::Hand::None;
+        _weaponEmitters.reset();_weaponLight.reset();_emitterMode=weapon_emitter::Mode::Off;
+        _accessoryForm=0;_accessoryTransition=0;
+    }
+
+    bool LaserRuntime::updateAccessories(const rock::api::core::SnapshotV1& snapshot,
+        const rock::api::weapon::EquippedWeaponStateV1& equipped,
+        const rock::api::weapon::EquippedWeaponGripStateV1& grip, const EmitterSettings& settings)
+    {
+        using namespace rock::api;
+        using weapon_emitter::Mode;
+        if (!settings.weaponEmitterControl) {
+            resetAccessories();return settings.laserEnabled;
+        }
+        const auto* input=_rock.input();
+        if (!input) {
+            resetAccessories();
+            if (!_inputUnavailableLogged) {logger::warn("Automatic weapon emitters unavailable: ROCK Input 1.5 is required; native attachments retained.");_inputUnavailableLogged=true;}
+            return false;
+        }
+        if (_accessoryForm!=equipped.weaponFormId || _accessoryTransition!=equipped.transitionSequence) {
+            resetAccessories();_accessoryForm=equipped.weaponFormId;_accessoryTransition=equipped.transitionSequence;
+        }
+        std::array<weapon::WeaponEmitterV1,weapon::kMaxEmitters> emitters{};std::uint32_t copied{};
+        const auto emitterStatus=_rock.weapon()->copyWeaponEmittersV1(_rock.owner(),emitters.data(),static_cast<std::uint32_t>(emitters.size()),&copied);
+        if (emitterStatus!=Status::Ok) copied=0;
+        auto caps=_weaponEmitters.update(equipped.weaponGenerationKey,{emitters.data(),(std::min)(std::size_t(copied),emitters.size())});
+        caps.laser=caps.laser && settings.laserEnabled;
+        caps.flashlight=caps.flashlight && settings.flashlightEnabled;
+        if ((_emitterMode==Mode::Laser && !caps.laser) || (_emitterMode==Mode::Flashlight && !caps.flashlight))_emitterMode=Mode::Off;
+        const bool supporting=hasGripStateFlag(grip.flags,weapon::EquippedWeaponGripStateFlagV1::TwoHandGripActive);
+        const auto hand=hasGripStateFlag(grip.flags,weapon::EquippedWeaponGripStateFlagV1::FiringHandLeft)?Hand::Right:Hand::Left;
+        if (supporting && (caps.laser || caps.flashlight)) {
+            input::v1_5::SupportTriggerRequest request;
+            request.weaponFormId=equipped.weaponFormId;request.weaponGenerationKey=equipped.weaponGenerationKey;request.hand=hand;
+            const auto& base=input->v1_4.v1_3.v1_2.v1_1.v1;
+            auto status=base.getSample(_rock.owner(),&request.sample);
+            if(status==Status::Ok)status=input->setSupportTrigger(_rock.owner(),&request);
+            input::v1_5::SupportTriggerState state;
+            if(status==Status::Ok)status=input->getSupportTrigger(_rock.owner(),&state);
+            const bool acquired=status==Status::Ok && state.active && state.owner==_rock.owner() && state.hand==hand;
+            if(acquired) {
+                if(_triggerClaimed && _triggerHand==hand && state.pressSequence!=_triggerSequence) {
+                    _emitterMode=weapon_emitter::next(_emitterMode,caps);
+                    logger::info("Weapon emitter mode={} form={:08X} supportHand={} laserPresent={} flashlightPresent={} press={}",
+                        _emitterMode==Mode::Off?"off":_emitterMode==Mode::Laser?"laser":"flashlight",equipped.weaponFormId,
+                        hand==Hand::Left?"left":"right",caps.laser,caps.flashlight,state.pressSequence);
+                }
+                _triggerSequence=state.pressSequence;_triggerHand=hand;_triggerClaimed=true;
+            } else {
+                if(_triggerClaimed)(void)input->clearSupportTrigger(_rock.owner());
+                _triggerClaimed=false;
+            }
+            if(_triggerResult!=static_cast<int>(status)) {
+                logger::info("Weapon emitter trigger claim result={} support={} frame={}",static_cast<int>(status),hand==Hand::Left?"left":"right",snapshot.frameIndex);
+                _triggerResult=static_cast<int>(status);
+            }
+        } else if(_triggerClaimed) {
+            (void)input->clearSupportTrigger(_rock.owner());_triggerClaimed=false;_triggerHand=Hand::None;
+        }
+        if(_emitterMode==Mode::Flashlight) {
+            RE::NiTransform world;
+            if(!_weaponEmitters.flashlightWorld(grip,world) || !_weaponLight.showFlashlight(world,settings.flashlightIntensity))_weaponLight.hide();
+        } else _weaponLight.hide();
+        return _emitterMode==Mode::Laser && caps.laser;
+    }
+
     void LaserRuntime::processFrame(
         const rock::api::core::SnapshotV1& snapshot)
     {
@@ -229,6 +301,7 @@ namespace rock_emitters
                 std::memory_order_acq_rel)) {
             clearOverlay();
             resetHitEffects();
+            resetAccessories();
             _worldGeneration = 0;
             resetWeaponState();
         }
@@ -236,6 +309,7 @@ namespace rock_emitters
         if (_worldGeneration != snapshot.worldGeneration) {
             clearOverlay();
             resetHitEffects();
+            resetAccessories();
             resetWeaponState();
             _worldGeneration = snapshot.worldGeneration;
         }
@@ -244,13 +318,20 @@ namespace rock_emitters
         const bool laserEnabled = settings.laserEnabled &&
             (settings.dotEnabled || settings.hitLightEnabled || settings.debugVisualizer);
         if (!settings.enabled ||
-            (!laserEnabled && !settings.correctedReticles) ||
+            (!laserEnabled && !settings.correctedReticles && !settings.weaponEmitterControl) ||
             snapshot.providerReady == 0 ||
             snapshot.menuBlocking != 0 ||
             snapshot.configBlocking != 0 ||
-            weaponGenerationKey == 0) {
+            weaponGenerationKey == 0 ||
+            (equipped.flags & static_cast<std::uint32_t>(rock::api::weapon::EquippedWeaponStateFlagV1::WeaponDrawn))==0) {
             clearOverlay();
             hideHitEffects();
+            if ((snapshot.menuBlocking || snapshot.configBlocking) && settings.enabled &&
+                equipped.weaponFormId==_accessoryForm && equipped.transitionSequence==_accessoryTransition) {
+                if(_triggerClaimed && _rock.input()) (void)_rock.input()->clearSupportTrigger(ownerToken);
+                _triggerClaimed=false;_triggerHand=rock::api::Hand::None;
+                _weaponEmitters.reset();_weaponLight.hide();
+            } else resetAccessories();
             resetWeaponState();
             return;
         }
@@ -300,6 +381,7 @@ namespace rock_emitters
             }
             clearOverlay();
             hideHitEffects();
+            resetAccessories();
             return;
         }
         if (!hasGripStateFlag(
@@ -315,6 +397,7 @@ namespace rock_emitters
             }
             clearOverlay();
             hideHitEffects();
+            resetAccessories();
             return;
         }
         if (!hasGripStateFlag(
@@ -340,6 +423,7 @@ namespace rock_emitters
             }
             clearOverlay();
             hideHitEffects();
+            resetAccessories();
             return;
         }
         if (weaponState.weaponGenerationKey !=
@@ -354,8 +438,11 @@ namespace rock_emitters
             }
             clearOverlay();
             hideHitEffects();
+            resetAccessories();
             return;
         }
+
+        const bool laserActive=updateAccessories(snapshot,equipped,weaponState,settings);
 
         MuzzleRay ray{};
         if (!muzzle_ray_policy::buildMuzzleRay(
@@ -430,7 +517,7 @@ namespace rock_emitters
         const bool normalValid =
             (raycast.flags & normalFlag) != 0;
         const bool hitEffectEnabled =
-            settings.laserEnabled && (settings.dotEnabled || settings.hitLightEnabled);
+            laserActive && (settings.dotEnabled || settings.hitLightEnabled);
         if (hitEffectEnabled && raycast.hit != 0) {
             laser_dot_policy::LaserDotPose hitPose{};
             const Vec3 hitNormal = normalValid ?
@@ -576,7 +663,7 @@ namespace rock_emitters
             hideHitEffects();
         }
 
-        if (!settings.laserEnabled || !settings.debugVisualizer) {
+        if (!laserActive || !settings.debugVisualizer) {
             clearOverlay();
             return;
         }

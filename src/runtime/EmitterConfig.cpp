@@ -22,6 +22,10 @@ namespace rock_emitters
             "; Independent feature switches; bEnabled remains the global switch.\n"
             "; Laser includes the dot, hit light, and optional debug visualizer.\n"
             "bLaserEnabled = true\n"
+            "; Only installed emitters; support-hand trigger cycles Off / Laser / Flashlight.\n"
+            "bWeaponEmitterControl = true\n"
+            "bFlashlightEnabled = true\n"
+            "fFlashlightIntensity = 1.8\n"
             "; False restores the original sight reticle.\n"
             "bCorrectedReticles = true\n"
             "; Illuminate weak sight artwork and recover missing/tiny aim marks.\n"
@@ -164,6 +168,7 @@ namespace rock_emitters
             bool mainSeen = false;
             bool enabledSeen = false;
             bool laserEnabledSeen = false;
+            bool weaponEmitterControlSeen=false, flashlightEnabledSeen=false, flashlightIntensitySeen=false;
             bool dotEnabledSeen = false;
             bool hitLightEnabledSeen = false;
             bool debugVisualizerSeen = false;
@@ -250,6 +255,15 @@ namespace rock_emitters
                         return std::nullopt;
                     }
                     enabledSeen = true;
+                } else if (equalsIgnoreCase(key,"bWeaponEmitterControl")) {
+                    if(weaponEmitterControlSeen || !parseBool(value,settings.weaponEmitterControl)) {error="duplicate or invalid bWeaponEmitterControl";return std::nullopt;}
+                    weaponEmitterControlSeen=true;
+                } else if (equalsIgnoreCase(key,"bFlashlightEnabled")) {
+                    if(flashlightEnabledSeen || !parseBool(value,settings.flashlightEnabled)) {error="duplicate or invalid bFlashlightEnabled";return std::nullopt;}
+                    flashlightEnabledSeen=true;
+                } else if (equalsIgnoreCase(key,"fFlashlightIntensity")) {
+                    if(flashlightIntensitySeen || !parseFloat(value,settings.flashlightIntensity) || settings.flashlightIntensity<0.1f || settings.flashlightIntensity>20.0f) {error="invalid fFlashlightIntensity (0.1..20)";return std::nullopt;}
+                    flashlightIntensitySeen=true;
                 } else if (equalsIgnoreCase(key, "bLaserEnabled")) {
                     if (laserEnabledSeen || !parseBool(value, settings.laserEnabled)) {
                         error = "duplicate or invalid [Main] bLaserEnabled entry";
@@ -466,6 +480,9 @@ namespace rock_emitters
                     _enabled.load(std::memory_order_relaxed),
                 .laserEnabled =
                     _laserEnabled.load(std::memory_order_relaxed),
+                .weaponEmitterControl = _weaponEmitterControl.load(std::memory_order_relaxed),
+                .flashlightEnabled = _flashlightEnabled.load(std::memory_order_relaxed),
+                .flashlightIntensity = _flashlightIntensity.load(std::memory_order_relaxed),
                 .dotEnabled =
                     _dotEnabled.load(std::memory_order_relaxed),
                 .hitLightEnabled =
@@ -509,6 +526,9 @@ namespace rock_emitters
         _settingsRevision.fetch_add(1, std::memory_order_acq_rel);
         _enabled.store(settings.enabled, std::memory_order_relaxed);
         _laserEnabled.store(settings.laserEnabled, std::memory_order_relaxed);
+        _weaponEmitterControl.store(settings.weaponEmitterControl,std::memory_order_relaxed);
+        _flashlightEnabled.store(settings.flashlightEnabled,std::memory_order_relaxed);
+        _flashlightIntensity.store(settings.flashlightIntensity,std::memory_order_relaxed);
         _dotEnabled.store(
             settings.dotEnabled,
             std::memory_order_relaxed);
@@ -585,6 +605,7 @@ namespace rock_emitters
         }
 
         publish(*parsed);
+        logger::info("Weapon emitter control={} flashlight={} intensity={:.2f}",parsed->weaponEmitterControl,parsed->flashlightEnabled,parsed->flashlightIntensity);
         _missingFileLogged = false;
         logger::info(
             "ROCK Emitters config {}: enabled={}, laser={}, dot={}, "

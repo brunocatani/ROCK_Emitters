@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "runtime/ReticleRenderer.h"
+#include "runtime/WeaponEmitterScene.h"
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
 #include "runtime/ReticleBatchRouting.h"
@@ -1036,11 +1037,13 @@ namespace rock_emitters
             Sample sample;
             {
                 std::unique_lock lock(s.sampleMutex, std::try_to_lock);
-                if (!lock.owns_lock()) { s.originalBatches(batch, alphaState, context); return; }
-                sample = s.sample;
+                if (lock.owns_lock()) sample = s.sample;
+                else if (!WeaponEmitterScene::filtering()) {s.originalBatches(batch,alphaState,context);return;}
             }
-            if (!sample.candidates[0] || sample.epoch != s.epoch.load(std::memory_order_acquire) ||
-                GetTickCount64() - sample.milliseconds > 100) {
+            const bool reticlesCurrent=sample.candidates[0] && sample.epoch == s.epoch.load(std::memory_order_acquire) &&
+                GetTickCount64()-sample.milliseconds<=100;
+            if (!reticlesCurrent) sample.candidates={};
+            if (!reticlesCurrent && !WeaponEmitterScene::filtering()) {
                 s.originalBatches(batch, alphaState, context);
                 return;
             }
@@ -1058,7 +1061,9 @@ namespace rock_emitters
             }
             const auto matches = [&](std::uint32_t i) {
                 const auto* pass = passes[i];
-                if (!pass || std::find(sample.candidates.begin(),sample.candidates.end(),reinterpret_cast<std::uintptr_t>(pass->geometry))==sample.candidates.end()) return false;
+                if (!pass) return false;
+                if (WeaponEmitterScene::suppressDraw(static_cast<RE::BSGeometry*>(pass->geometry))) return true;
+                if (std::find(sample.candidates.begin(),sample.candidates.end(),reinterpret_cast<std::uintptr_t>(pass->geometry))==sample.candidates.end()) return false;
                 std::uintptr_t shaderVtable{};
                 return read(reinterpret_cast<std::uintptr_t>(pass->shader), shaderVtable) && shaderVtable == s.effectShaderVtable;
             };
@@ -1070,6 +1075,7 @@ namespace rock_emitters
                 } else {
                     if (immediate) s.packetReroutes.fetch_add(1, std::memory_order_relaxed);
                     for (auto i = begin; i < end; ++i) {
+                        if (passes[i] && WeaponEmitterScene::suppressDraw(static_cast<RE::BSGeometry*>(passes[i]->geometry))) continue;
                         if (!immediate) { (void)s.runPass(passes[i], alphaState, context); continue; }
                         const auto result = reticle_pass::submit(*passes[i],
                             [&](RenderPassPrefix* original) { return s.runPass(original, alphaState, context) != 0; },
@@ -1124,6 +1130,7 @@ namespace rock_emitters
             try {
                 const auto* nativePass = static_cast<RenderPassPrefix*>(pass);
                 auto* geometry = static_cast<RE::BSGeometry*>(nativePass->geometry);
+                if (WeaponEmitterScene::suppressDraw(geometry)) return;
                 if (geometry && std::any_of(s.renderWitness.begin(),s.renderWitness.end(),[&](const auto& witness){return witness.load(std::memory_order_relaxed)==reinterpret_cast<std::uintptr_t>(geometry);})) {
                     s.reticlePasses.fetch_add(1, std::memory_order_relaxed);
                     Sample sample;
@@ -1174,6 +1181,14 @@ namespace rock_emitters
                 currentCorrectionOnly->drawn = replaced;
             else if (!replaced) s.original(pass, context);
         }
+    }
+
+    RE::NiNode* ReticleRenderer::firstPersonRoot() noexcept {
+        auto& s=state();auto* player=RE::PlayerCharacter::GetSingleton();
+        return s.installed && s.firstPerson && player ? s.firstPerson(player,true) : nullptr;
+    }
+    bool ReticleRenderer::isEffectShape(RE::BSGeometry* shape) noexcept {
+        std::uintptr_t material{};return shape && state().installed && effectMaterial(shape,material);
     }
 
     bool ReticleRenderer::start() noexcept

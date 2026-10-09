@@ -56,6 +56,8 @@ namespace
         }
 
         try {
+            if (message->type == F4SE::MessagingInterface::kGameDataReady)
+                rock_emitters::LaserRuntime::get().preloadAssets();
             switch (message->type) {
             case F4SE::MessagingInterface::kPostLoad:
             case F4SE::MessagingInterface::kPostPostLoad:

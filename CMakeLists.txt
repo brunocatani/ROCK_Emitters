@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.6.0)
+set(VERSION 0.7.0)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -131,6 +131,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/runtime/LaserDotScene.h"
   "${SOURCE_DIR}/runtime/LaserHitLightScene.cpp"
   "${SOURCE_DIR}/runtime/LaserHitLightScene.h"
+  "${SOURCE_DIR}/runtime/WeaponEmitterScene.cpp"
   "${SOURCE_DIR}/runtime/LaserRuntime.cpp"
   "${SOURCE_DIR}/runtime/LaserRuntime.h"
   "${SOURCE_DIR}/runtime/RockConnection.h"
@@ -246,6 +247,11 @@ if(BUILD_ROCK_EMITTERS_TESTS)
     "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests")
   add_test(NAME ROCKEmittersCleanupReadCaptureTests COMMAND "$<TARGET_FILE:ROCKEmittersCrashCaptureTests>"
     "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests" --read-test)
+
+  add_executable(ROCKEmittersWeaponEmitterTests "${ROOT_DIR}/tests/WeaponEmitterPolicyTests.cpp")
+  target_compile_features(ROCKEmittersWeaponEmitterTests PRIVATE cxx_std_23)
+  target_include_directories(ROCKEmittersWeaponEmitterTests PRIVATE "${SOURCE_DIR}")
+  add_test(NAME ROCKEmittersWeaponEmitterTests COMMAND "$<TARGET_FILE:ROCKEmittersWeaponEmitterTests>")
 
   add_executable(ROCKEmittersReticleTests "${ROOT_DIR}/tests/ReticleTests.cpp")
   target_compile_features(ROCKEmittersReticleTests PRIVATE cxx_std_23)

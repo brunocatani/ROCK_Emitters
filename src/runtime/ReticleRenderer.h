@@ -5,6 +5,8 @@
 
 #include <cstdint>
 
+namespace RE { class NiNode; class BSGeometry; }
+
 namespace rock_emitters
 {
     // One process-lifetime service. Startup compiles shaders and installs the
@@ -14,6 +16,8 @@ namespace rock_emitters
     {
     public:
         static bool start() noexcept;
+        static RE::NiNode* firstPersonRoot() noexcept;
+        static bool isEffectShape(RE::BSGeometry*) noexcept;
         [[nodiscard]] static ReticleFramePublication beginFrame() noexcept;
         static void publish(ReticleFramePublication& frame, std::uint64_t weaponGeneration,
             const reticle_policy::Target& target, const reticle_policy::Vec3& boreDirection,

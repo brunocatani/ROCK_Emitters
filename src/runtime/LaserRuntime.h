@@ -4,6 +4,7 @@
 #include "runtime/EmitterConfig.h"
 #include "runtime/LaserDotScene.h"
 #include "runtime/LaserHitLightScene.h"
+#include "runtime/WeaponEmitterScene.h"
 
 #include <atomic>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace rock_emitters
         static LaserRuntime& get();
 
         void start();
+        void preloadAssets() noexcept { _weaponLight.preloadFlashlightTexture(); }
         void requestSessionReset() noexcept;
 
     private:
@@ -36,11 +38,23 @@ namespace rock_emitters
         void hideHitEffects() noexcept;
         void resetHitEffects() noexcept;
         void clearOverlay() noexcept;
+        void resetAccessories() noexcept;
+        bool updateAccessories(const rock::api::core::SnapshotV1&,
+            const rock::api::weapon::EquippedWeaponStateV1&,
+            const rock::api::weapon::EquippedWeaponGripStateV1&, const EmitterSettings&);
 
         RockConnection _rock;
         EmitterConfig _config{};
         LaserDotScene _laserDot{};
         LaserHitLightScene _hitLight{};
+        LaserHitLightScene _weaponLight{};
+        WeaponEmitterScene _weaponEmitters{};
+        weapon_emitter::Mode _emitterMode{weapon_emitter::Mode::Off};
+        std::uint32_t _accessoryForm{};
+        std::uint64_t _accessoryTransition{}, _triggerSequence{};
+        rock::api::Hand _triggerHand{rock::api::Hand::None};
+        bool _triggerClaimed{}, _inputUnavailableLogged{};
+        int _triggerResult{-1};
         bool _configStarted{ false };
         std::atomic_bool _sessionResetRequested{ false };
         std::jthread _configThread{};

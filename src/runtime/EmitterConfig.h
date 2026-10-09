@@ -12,6 +12,9 @@ namespace rock_emitters
     {
         bool enabled{ true };
         bool laserEnabled{ true };
+        bool weaponEmitterControl{ true };
+        bool flashlightEnabled{ true };
+        float flashlightIntensity{ 1.8f };
         bool dotEnabled{ true };
         bool hitLightEnabled{ true };
         bool debugVisualizer{ false };
@@ -60,6 +63,9 @@ namespace rock_emitters
         std::atomic_uint64_t _settingsRevision{ 0 };
         std::atomic_bool _enabled{ true };
         std::atomic_bool _laserEnabled{ true };
+        std::atomic_bool _weaponEmitterControl{ true };
+        std::atomic_bool _flashlightEnabled{ true };
+        std::atomic<float> _flashlightIntensity{ 1.8f };
         std::atomic_bool _dotEnabled{ true };
         std::atomic_bool _hitLightEnabled{ true };
         std::atomic_bool _debugVisualizer{ false };

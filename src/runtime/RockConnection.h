@@ -4,6 +4,7 @@
 #include <ROCK/Collision.h>
 #include <ROCK/Diagnostics.h>
 #include <ROCK/Weapon.h>
+#include <ROCK/InputV1_5.h>
 
 namespace rock_emitters
 {
@@ -54,6 +55,12 @@ namespace rock_emitters
                     _diagnostics);
             }
             if (status == Status::Ok) {
+                // Sight correction continues on older providers. Automatic
+                // accessory control opts into Input 1.5 only when available.
+                const auto inputStatus = _client.acquire(input::kSupportedPermissions, _input);
+                if (inputStatus != Status::Ok) _input=nullptr;
+            }
+            if (status == Status::Ok) {
                 status = _core->registerFrameCallbackForOwnerV1(
                     _client.owner(), callback, userData, &_callbackToken);
             }
@@ -75,12 +82,14 @@ namespace rock_emitters
             }
             _core = nullptr;
             _weapon = nullptr;
+            _input = nullptr;
             _collision = nullptr;
             _diagnostics = nullptr;
             _callbackToken = 0;
             return rock::api::Status::Ok;
         }
 
+        [[nodiscard]] const rock::api::input::v1_5::Api* input() const noexcept { return _input; }
         [[nodiscard]] rock::api::OwnerToken owner() const noexcept { return _client.owner(); }
         [[nodiscard]] std::uint64_t callbackToken() const noexcept { return _callbackToken; }
         [[nodiscard]] const rock::api::weapon::ApiV1* weapon() const noexcept { return _weapon; }
@@ -91,6 +100,7 @@ namespace rock_emitters
         rock::api::Client _client;
         const rock::api::core::ApiV1* _core{};
         const rock::api::weapon::ApiV1* _weapon{};
+        const rock::api::input::v1_5::Api* _input{};
         const rock::api::collision::ApiV1* _collision{};
         const rock::api::diagnostics::ApiV1* _diagnostics{};
         std::uint64_t _callbackToken{};

@@ -6,6 +6,7 @@
 #include "RE/NetImmerse/NiNode.h"
 #include "RE/NetImmerse/NiRefObject.h"
 #include "RE/NetImmerse/NiSmartPointer.h"
+#include "RE/NetImmerse/NiTexture.h"
 
 namespace rock_emitters
 {
@@ -18,18 +19,26 @@ namespace rock_emitters
             float surfaceOffsetGame) noexcept;
         void hide() noexcept;
         void reset() noexcept;
+        [[nodiscard]] bool showFlashlight(const RE::NiTransform& world, float intensity) noexcept;
+        void preloadFlashlightTexture() noexcept;
+        // Only native NiPointLight objects are accepted. Used for restoring
+        // authored weapon lights while replacement owns their illumination.
+        static bool readNativeDimmer(RE::NiAVObject*, float&) noexcept;
+        static bool writeNativeDimmer(RE::NiAVObject*, float) noexcept;
 
     private:
-        [[nodiscard]] bool ensureLight(float intensity) noexcept;
+        [[nodiscard]] bool ensureLight(float intensity, bool directional = false) noexcept;
         [[nodiscard]] bool ensureAttached() noexcept;
 
         RE::NiPointer<RE::NiAVObject> _light;
         RE::NiPointer<RE::NiRefObject> _rendererProxy;
         RE::NiPointer<RE::NiNode> _parent;
+        RE::NiPointer<RE::NiTexture> _gobo;
 
         // Non-owning while _rendererProxy is registered in this persistent
         // scene graph. reset() unregisters before releasing either owner.
         void* _sceneGraph{ nullptr };
         bool _factoryFailureLogged{ false };
+        bool _directional{ false };
     };
 }

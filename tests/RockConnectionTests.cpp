@@ -21,6 +21,8 @@ namespace
     Status callbackResult{ Status::Ok };
     Status closeResult{ Status::Ok };
     bool shortWeaponTable{};
+    bool supportsInput{};
+    input::v1_5::Api inputApi{};
     core::FrameCallbackV1 frameCallback{};
     void* frameUserData{};
 
@@ -98,6 +100,9 @@ namespace
             descriptor.table = &collisionApi;
             descriptor.tableByteSize = sizeof(collisionApi);
             break;
+        case InterfaceId::Input:
+            if (!supportsInput) return Status::UnsupportedMinor;
+            descriptor.table=&inputApi;descriptor.minor=5;descriptor.tableByteSize=sizeof(inputApi);break;
         case InterfaceId::Diagnostics:
             descriptor.table = &diagnosticsApi;
             descriptor.tableByteSize = sizeof(diagnosticsApi);
@@ -189,5 +194,13 @@ int main()
     const auto removedBeforeClose = removals;
     expect(connection.close() == Status::Ok && removals == removedBeforeClose,
         "Closing a disconnected consumer must be harmless.");
+    supportsInput=true;
+    expect(connection.connect(&query,&onFrame,&frames)==Status::Ok && connection.input()==&inputApi && permissions[9]==3,
+        "Automatic emitter control negotiates Input 1.5 and both read/write permissions independently.");
+    expect(connection.close()==Status::Ok && !connection.input(),"Input table is cleared with its owner.");
+    supportsInput=false;
+    expect(connection.connect(&query,&onFrame,&frames)==Status::Ok && !connection.input(),
+        "An older Input provider must not disable existing reticle/muzzle services.");
+    expect(connection.close()==Status::Ok,"Legacy-provider session closes normally.");
     return ok ? 0 : 1;
 }
