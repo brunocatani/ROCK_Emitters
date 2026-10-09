@@ -119,9 +119,6 @@ Reject-Match 'Runtime physics ownership' $runtime `
     'snapshot\.(bhkWorld|hknpWorld)|snapshot->(bhkWorld|hknpWorld)|reinterpret_cast<[^>]*(bhkWorld|hknpWorld)' `
     'The addon must never dereference ROCK legacy physics witnesses.'
 
-Reject-Match 'Dot superseded planar geometry' ($dotScene + $dotPolicy + $dotPolicyHeader) `
-    'kDisc|DiscMesh|DiscLayer|buildDiscMesh|tangentX|tangentY' `
-    'The surface-aligned planar marker and its obsolete tangent basis must not remain as a fallback.'
 Require-Match 'Dot verified factories' $dotScene `
     'kCreateTriShapeSlot\s*=\s*2[\s\S]*kCreateDefaultEffectPropertySlot\s*=\s*42[\s\S]*kCreateTriShapeRva\s*=\s*0x29389E0[\s\S]*kCreateDefaultEffectPropertyRva\s*=\s*0x2939800[\s\S]*REL::ID\(583240\)[\s\S]*REL::ID\(187043\)' `
     'FO4VR scene factories must fail closed against the verified 1.2.72 vtable and function addresses.'
@@ -140,9 +137,6 @@ Reject-Match 'Dot per-frame material rebuild' $dotScene `
 Reject-Match 'Dot superseded bloom compensation' ($dotPolicy + $dotScene + $runtime) `
     'pose\.emissionScale|setLaserDotEmissionScale|(?<!\d)50\.0f' `
     'The former unbounded long-range HDR amplification must not remain as a hidden or fallback rendering path.'
-Require-Match 'Dot scene attachment' ($sceneSupport + $dotScene) `
-    'PlayerCharacter::GetSingleton\(\)[\s\S]*data3D->IsNode\(\)[\s\S]*AttachChild\([\s\S]*pose\.centerGame\.x\s*\+\s*pose\.normal\.x\s*\*\s*pose\.configuredRadiusGame[\s\S]*desiredWorld\.rotate\.entry\[0\]\[0\]\s*=\s*1\.0f[\s\S]*desiredWorld\.scale\s*=\s*pose\.renderRadiusGame[\s\S]*worldToParentLocal\(\s*_parent->world,\s*desiredWorld\)[\s\S]*NiUpdateData\s+updateData\{\}[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*updateWorldBound\(_shape\.get\(\)\)[\s\S]*setAppCulled\(_shape\.get\(\),\s*false\)' `
-    'The spherical dot must sit one configured radius above the surface, remain rotation-independent, and update only its transform and visibility.'
 Require-Match 'Scene FO4VR virtual dispatch' ($dotScene + $hitLightScene + $sceneSupport) `
     'RelocateVirtual<SetMaterialNeedsUpdate>\(\s*0x2B,\s*0x2E[\s\S]*RelocateVirtual<SetAppCulled>\(\s*0x2D,\s*0x30[\s\S]*RelocateVirtual<UpdateWorldBound>\(\s*0x33,\s*0x36' `
     'Both impact effects must share the verified FO4VR NiAVObject virtual dispatch.'
@@ -163,11 +157,8 @@ Require-Match 'Hit light audited layout' $hitLightScene `
     'Fo4VrPointLightLayout[\s\S]*ambient\)\s*==\s*0x160[\s\S]*diffuse\)\s*==\s*0x16C[\s\S]*radiusGame\)\s*==\s*0x178[\s\S]*dimmer\)\s*==\s*0x184[\s\S]*modelBound\)\s*==\s*0x190[\s\S]*constantAttenuation\)\s*==\s*0x1B0[\s\S]*linearAttenuation\)\s*==\s*0x1B4[\s\S]*quadraticAttenuation\)\s*==\s*0x1B8[\s\S]*sizeof\(Fo4VrPointLightLayout\)\s*==\s*0x1D0' `
     'Production writes must remain bounded to the independently audited FO4VR NiPointLight layout.'
 Require-Match 'Hit light verified bindings' $hitLightScene `
-    'kCreatePointLightRva\s*=\s*0x1C27DB0[\s\S]*kRegisterRendererLightRva\s*=\s*0x27E9C30[\s\S]*kUnregisterRendererLightRva\s*=\s*0x27EA6F0[\s\S]*kSceneGraphSingletonRva\s*=\s*0x6879520[\s\S]*496353[\s\S]*1029787[\s\S]*1158402[\s\S]*1327069[\s\S]*pointLightVtable' `
+    'kCreatePointLightRva\s*=\s*0x1C27DB0[\s\S]*kRegisterShadowLightRva\s*=\s*0x27E9CD0[\s\S]*kUnregisterRendererLightRva\s*=\s*0x27EA6F0[\s\S]*kSceneGraphSingletonRva\s*=\s*0x6879520[\s\S]*496353[\s\S]*1158402[\s\S]*1327069[\s\S]*pointLightVtable' `
     'The native factory, concrete vtable, renderer proxy, and scene graph must fail closed against FO4VR 1.2.72.'
-Require-Match 'Hit light non-shadow registration' $hitLightScene `
-    'NiPointer<RE::NiRefObject>\s+rendererProxy[\s\S]*registerRendererLight\([\s\S]*bindings\.sceneGraph,[\s\S]*light\.get\(\),[\s\S]*true' `
-    'The persistent source light must retain the native basic BSLight renderer proxy.'
 Require-Match 'Hit light persistent lifecycle' ($hitLightScene + $hitLightSceneHeader) `
     'if\s*\(_light\s*&&\s*_rendererProxy\s*&&\s*_sceneGraph\)[\s\S]*AttachChild\(_light\.get\(\),\s*true\)[\s\S]*setPointLightDimmer\(_light\.get\(\),\s*intensity\)[\s\S]*UpdateWorldData\(std::addressof\(updateData\)\)[\s\S]*unregisterRendererLight\([\s\S]*DetachChild\(_light\.get\(\)[\s\S]*_rendererProxy\.reset\(\)[\s\S]*_light\.reset\(\)' `
     'One light must be reused per frame and deterministically unregistered, detached, and released on reset.'
@@ -180,9 +171,9 @@ Require-Match 'Hit light surface placement' $hitLightScene `
 Require-Match 'Hit light steady red output' $hitLightScene `
     'ambient\s*=\s*\{\s*0\.0f,\s*0\.0f,\s*0\.0f\s*\}[\s\S]*diffuse\s*=\s*\{\s*1\.0f,\s*0\.012f,\s*0\.0f\s*\}[\s\S]*constantAttenuation\s*=\s*0\.0f[\s\S]*linearAttenuation\s*=\s*1\.0f[\s\S]*quadraticAttenuation\s*=\s*2\.0f' `
     'The impact light must use a steady red color and the verified native attenuation defaults.'
-Reject-Match 'Hit light external or shadow dependency' ($hitLightScene + $hitLightSceneHeader) `
-    '\.nif|loadNif|BSShadowFrustumLight|BSShadowParabolicLight|Flicker|flicker' `
-    'The dynamic hit light must not depend on an asset, flicker path, or shadow-light class.'
+Reject-Match 'Hit light external or flicker dependency' ($hitLightScene + $hitLightSceneHeader) `
+    '\.nif|loadNif|Flicker|flicker' `
+    'The dynamic hit light must not depend on an asset or flicker path.'
 
 Require-Match 'Config active path' $config `
     'FOLDERID_Documents[\s\S]*My Games[\s\S]*Fallout4VR[\s\S]*Mods_Config[\s\S]*ROCK_Emitters[\s\S]*ROCK_Emitters\.ini' `

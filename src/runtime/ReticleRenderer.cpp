@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "runtime/ReticleRenderer.h"
+#include "runtime/ReticleStereo.h"
 #include "runtime/WeaponEmitterScene.h"
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
@@ -138,6 +139,7 @@ namespace rock_emitters
             Vec3 boreDirection{};
             bool visibilityAssist{};
             float brightness{ 2.0f };
+            bool stereoDiagnostics{};
         };
 
         struct alignas(16) Constants
@@ -250,6 +252,9 @@ namespace rock_emitters
             ComPtr<ID3DBlob> vertexCode;
             ComPtr<ID3DBlob> pixelCode;
             ComPtr<ID3DBlob> visibilityCode;
+            std::uint64_t lastStereoDiagnostic{}; // render owner only
+            std::atomic_bool stereoDiagnostics{};
+            std::atomic_uint64_t lastNativeStereoDiagnostic{};
             Resources gpu; // render owner only, no engine scene pointers retained
             std::array<QualificationCache,kMaximumReticles> qualifications; // same owner; value/COM data only
             std::uintptr_t contextSlot{};
@@ -779,25 +784,33 @@ namespace rock_emitters
             const auto reticleCenter=point(transformPoint(parent,{frame.reticleCenter.x,frame.reticleCenter.y,frame.reticleCenter.z}));
             constants.depthPlane = vector4(forward, forward.x * reticleCenter.x + forward.y * reticleCenter.y + forward.z * reticleCenter.z);
             for (std::size_t e = 0; e < 2; ++e) {
-                for (const auto& row : constants.viewProjection[e].m) for (float f : row)
-                    if (!std::isfinite(f) || std::abs(f) > 1.0e8f) return false;
-                const auto& adjust = constants.originAdjust[e];
-                if (!std::isfinite(adjust.x) || !std::isfinite(adjust.y) || !std::isfinite(adjust.z)) return false;
-                XMVECTOR determinant{};
-                const auto inverse = XMMatrixInverse(&determinant, XMLoadFloat4x4(&constants.viewProjection[e]));
-                if (!std::isfinite(XMVectorGetX(determinant)) || std::abs(XMVectorGetX(determinant)) < 1.0e-9f) return false;
-                // A perspective eye projects to (0,0,z,0). Recover the eye
-                // from the inverse matrix, not from the floating-origin adjust.
-                const auto eyeH = XMVector4Transform(XMVectorSet(0, 0, 1, 0), inverse);
-                const float w = XMVectorGetW(eyeH);
-                if (!std::isfinite(w) || std::abs(w) < 1.0e-8f) return false;
-                const Vec3 eye{ XMVectorGetX(eyeH) / w + adjust.x, XMVectorGetY(eyeH) / w + adjust.y, XMVectorGetZ(eyeH) / w + adjust.z };
+                Vec3 eye{};
+                if(!reticle_stereo::recoverEye(constants.viewProjection[e],constants.originAdjust[e],eye))return false;
                 reticle_policy::EyeAim aim{};
                 const bool visible = reticle_policy::buildEyeAim(eye, lensCenter, forward, right, sample.target, aim);
                 constants.eye[e] = vector4(eye, visible ? 1.0f : 0.0f);
                 constants.aimForward[e] = vector4(aim.forward, 0.016f);
                 constants.aimRight[e] = vector4(aim.right, frame.aspect);
                 constants.aimUp[e] = vector4(aim.up);
+            }
+            const auto now=GetTickCount64();
+            if(sample.stereoDiagnostics && now-state().lastStereoDiagnostic>=2000) {
+                state().lastStereoDiagnostic=now;
+                const auto& a=constants.eye[0];const auto& b=constants.eye[1];
+                const float separation=std::sqrt((a.x-b.x)*(a.x-b.x)+(a.y-b.y)*(a.y-b.y)+(a.z-b.z)*(a.z-b.z));
+                logger::info("Stereo aim generation={} targetHit={} target=({:.4f},{:.4f},{:.4f}) lens=({:.4f},{:.4f},{:.4f}) eyeSeparation={:.5f}",
+                    sample.generation,sample.target.hit,sample.target.pointOrDirection.x,sample.target.pointOrDirection.y,sample.target.pointOrDirection.z,
+                    lensCenter.x,lensCenter.y,lensCenter.z,separation);
+                for(std::size_t e=0;e<2;++e) {
+                    const auto& eye=constants.eye[e];const auto& origin=constants.originAdjust[e];const auto& aim=constants.aimForward[e];
+                    XMFLOAT4 clip{};
+                    const auto t=sample.target.pointOrDirection;
+                    const auto target=sample.target.hit ? XMVectorSet(t.x-origin.x,t.y-origin.y,t.z-origin.z,1) :
+                        XMVectorSet(eye.x-origin.x+t.x*1000,eye.y-origin.y+t.y*1000,eye.z-origin.z+t.z*1000,1);
+                    XMStoreFloat4(&clip,XMVector4Transform(target,XMLoadFloat4x4(&constants.viewProjection[e])));
+                    logger::info("Stereo eye={} valid={} eye=({:.4f},{:.4f},{:.4f}) originAdjust=({:.4f},{:.4f},{:.4f}) aim=({:.6f},{:.6f},{:.6f}) targetClip=({:.5f},{:.5f},{:.5f},{:.5f})",
+                        e,eye.w,eye.x,eye.y,eye.z,origin.x,origin.y,origin.z,aim.x,aim.y,aim.z,clip.x,clip.y,clip.z,clip.w);
+                }
             }
             return true;
         }
@@ -1110,6 +1123,25 @@ namespace rock_emitters
                 nativeBatch->packetCount, matches, emit)) s.originalBatches(batch, alphaState, context);
         }
 
+        void reportNativeMarkerStereo(RE::BSGeometry* geometry) noexcept
+        {
+            auto& s=state();
+            if(!s.stereoDiagnostics.load(std::memory_order_relaxed) || nodeName(geometry)!="ROCK_LaserSurfaceSpot")return;
+            const auto now=GetTickCount64();auto previous=s.lastNativeStereoDiagnostic.load(std::memory_order_relaxed);
+            if(now-previous<2000 || !s.lastNativeStereoDiagnostic.compare_exchange_strong(previous,now))return;
+            std::uintptr_t root{},records{};std::array<XMFLOAT4,2> origins{};
+            if(!read(s.stereoSlot,root) || !plausible(root) || !read(root+0x25D0,records) || !plausible(records) || !read(root+0x2590,origins))return;
+            const auto point=geometry->world.translate;
+            for(std::size_t e=0;e<2;++e) {
+                XMFLOAT4X4 matrix;Vec3 eye{};
+                if(!read(records+e*0x210+0xD0,matrix) || !reticle_stereo::recoverEye(matrix,origins[e],eye))continue;
+                XMFLOAT4 clip{};
+                XMStoreFloat4(&clip,XMVector4Transform(XMVectorSet(point.x-origins[e].x,point.y-origins[e].y,point.z-origins[e].z,1),XMLoadFloat4x4(&matrix)));
+                logger::info("Native laser eye={} eyeWorld=({:.4f},{:.4f},{:.4f}) markerWorld=({:.4f},{:.4f},{:.4f}) clip=({:.5f},{:.5f},{:.5f},{:.5f})",
+                    e,eye.x,eye.y,eye.z,point.x,point.y,point.z,clip.x,clip.y,clip.z,clip.w);
+            }
+        }
+
         void drawHook(void* pass, void* context) noexcept
         {
             auto& s = state();
@@ -1130,6 +1162,7 @@ namespace rock_emitters
             try {
                 const auto* nativePass = static_cast<RenderPassPrefix*>(pass);
                 auto* geometry = static_cast<RE::BSGeometry*>(nativePass->geometry);
+                if(geometry)reportNativeMarkerStereo(geometry);
                 if (WeaponEmitterScene::suppressDraw(geometry)) return;
                 if (geometry && std::any_of(s.renderWitness.begin(),s.renderWitness.end(),[&](const auto& witness){return witness.load(std::memory_order_relaxed)==reinterpret_cast<std::uintptr_t>(geometry);})) {
                     s.reticlePasses.fetch_add(1, std::memory_order_relaxed);
@@ -1183,6 +1216,9 @@ namespace rock_emitters
         }
     }
 
+    void ReticleRenderer::setStereoDiagnostics(bool enabled) noexcept {
+        state().stereoDiagnostics.store(enabled,std::memory_order_relaxed);
+    }
     RE::NiNode* ReticleRenderer::firstPersonRoot() noexcept {
         auto& s=state();auto* player=RE::PlayerCharacter::GetSingleton();
         return s.installed && s.firstPerson && player ? s.firstPerson(player,true) : nullptr;
@@ -1299,7 +1335,7 @@ namespace rock_emitters
 
     void ReticleRenderer::publish(ReticleFramePublication& frame,
         std::uint64_t generation, const reticle_policy::Target& target, const reticle_policy::Vec3& boreDirection,
-        bool visibilityAssist, float brightness) noexcept
+        bool visibilityAssist, float brightness, bool stereoDiagnostics) noexcept
     {
         auto& s = state();
         if (!s.installed || !frame.current()) return;
@@ -1328,7 +1364,7 @@ namespace rock_emitters
         std::unique_lock lock(s.sampleMutex, std::try_to_lock);
         if (!lock.owns_lock() || !root || !s.selectedReticles[0] || !frame.current()) return;
         s.sample = { target, generation, frame.epoch(),
-            GetTickCount64(), skeletonWitness, 0, s.selectedReticles, 0, boreDirection, visibilityAssist, brightness };
+            GetTickCount64(), skeletonWitness, 0, s.selectedReticles, 0, boreDirection, visibilityAssist, brightness, stereoDiagnostics };
         for (std::size_t i=0;i<kMaximumReticles;++i) s.renderWitness[i].store(s.selectedReticles[i],std::memory_order_relaxed);
         (void)frame.accept();
     }

@@ -20,6 +20,7 @@ namespace rock_emitters
         bool dotEnabled{ true };
         bool hitLightEnabled{ true };
         bool debugVisualizer{ false };
+        bool stereoDiagnostics{ false };
         bool correctedReticles{ true };
         bool reticleVisibilityAssist{ true };
         float reticleBrightness{ 2.0f };
@@ -73,6 +74,7 @@ namespace rock_emitters
         std::atomic_bool _dotEnabled{ true };
         std::atomic_bool _hitLightEnabled{ true };
         std::atomic_bool _debugVisualizer{ false };
+        std::atomic_bool _stereoDiagnostics{ false };
         std::atomic_bool _correctedReticles{ true };
         std::atomic_bool _reticleVisibilityAssist{ true };
         std::atomic<float> _reticleBrightness{ 2.0f };

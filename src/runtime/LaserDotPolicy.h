@@ -10,6 +10,8 @@ namespace rock_emitters::laser_dot_policy
     {
         Vec3 centerGame{};
         Vec3 normal{};
+        Vec3 tangentX{};
+        Vec3 tangentY{};
         float configuredRadiusGame{ 0.0f };
         float renderRadiusGame{ 0.0f };
     };

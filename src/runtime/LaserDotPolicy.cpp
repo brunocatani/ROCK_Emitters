@@ -154,6 +154,17 @@ namespace rock_emitters::laser_dot_policy
             };
         }
 
+        // A surface marker has no depth. Build a stable orthonormal plane
+        // from the hit normal, including vertical and near-vertical surfaces.
+        const Vec3 helper = std::abs(normal.z) < 0.9f ? Vec3{0,0,1} : Vec3{0,1,0};
+        Vec3 tangentX{};
+        if (!normalize({helper.y*normal.z-helper.z*normal.y,
+                helper.z*normal.x-helper.x*normal.z,
+                helper.x*normal.y-helper.y*normal.x},tangentX)) return false;
+        const Vec3 tangentY{normal.y*tangentX.z-normal.z*tangentX.y,
+            normal.z*tangentX.x-normal.x*tangentX.z,
+            normal.x*tangentX.y-normal.y*tangentX.x};
+
         const Vec3 center{
             hitPointGame.x + normal.x * surfaceOffsetGame,
             hitPointGame.y + normal.y * surfaceOffsetGame,
@@ -173,6 +184,8 @@ namespace rock_emitters::laser_dot_policy
         outPose = {
             .centerGame = center,
             .normal = normal,
+            .tangentX = tangentX,
+            .tangentY = tangentY,
             .configuredRadiusGame = radiusGame,
             .renderRadiusGame = renderRadiusGame,
         };

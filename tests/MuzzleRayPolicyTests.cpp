@@ -322,5 +322,25 @@ int main()
         "Invalid hit distances must fail closed.",
         ok);
 
+    // Reproduce the old wall-intersection failure at long range: increasing
+    // radius must never change depth relative to the collision hit plane.
+    const Vec3 hit{-70183.258f,80065.578f,7413.167f};
+    for(const Vec3 n : {Vec3{1,0,0},Vec3{-1,0,0},Vec3{0,1,0},Vec3{0,0,1},Vec3{0,0,-1},Vec3{0.3f,0.7f,0.4f}}) {
+        for(float distance : {50.0f,300.0f,1000.0f,4096.0f}) {
+            expect(buildLaserDotPose(hit,n,{-n.x,-n.y,-n.z},distance,0.55f,0.05f,dotPose),"surface basis must exist",ok);
+            const auto dot=[](Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+            expect(near(dot(dotPose.tangentX,dotPose.normal),0) && near(dot(dotPose.tangentY,dotPose.normal),0) &&
+                near(dot(dotPose.tangentX,dotPose.tangentY),0) && near(dot(dotPose.tangentX,dotPose.tangentX),1) &&
+                near(dot(dotPose.tangentY,dotPose.tangentY),1),"surface axes must be orthonormal",ok);
+            for(float u : {-1.0f,0.0f,1.0f})for(float v : {-1.0f,0.0f,1.0f}) {
+                const auto& p=dotPose;
+                const Vec3 rendered{p.centerGame.x+p.renderRadiusGame*(u*p.tangentX.x+v*p.tangentY.x),
+                    p.centerGame.y+p.renderRadiusGame*(u*p.tangentX.y+v*p.tangentY.y),
+                    p.centerGame.z+p.renderRadiusGame*(u*p.tangentX.z+v*p.tangentY.z)};
+                expect(near(dot({rendered.x-hit.x,rendered.y-hit.y,rendered.z-hit.z},p.normal),0.05f,0.02f),
+                    "Every marker vertex must remain on the front offset plane at real world coordinates",ok);
+            }
+        }
+    }
     return ok ? 0 : 1;
 }

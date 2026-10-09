@@ -142,7 +142,7 @@ namespace rock_emitters
         _lastConnectResult = result;
         logger::info(
             "Connected to ROCK V1: owner={}, callback={}; the native "
-            "surface dot, non-shadow hit light, and optional debug "
+            "surface dot, shadowed hit light, and optional debug "
             "visualizer share one exact-origin muzzle ray per enabled "
             "frame.",
             _rock.owner(),
@@ -315,6 +315,7 @@ namespace rock_emitters
         }
 
         const auto settings = _config.snapshot();
+        ReticleRenderer::setStereoDiagnostics(settings.stereoDiagnostics);
         const bool laserEnabled = settings.laserEnabled &&
             (settings.dotEnabled || settings.hitLightEnabled || settings.debugVisualizer);
         if (!settings.enabled ||
@@ -509,7 +510,7 @@ namespace rock_emitters
         if (settings.correctedReticles && ui && !ui->GetMenuOpen(RE::BSFixedString{"ScopeMenu"})) {
             ReticleRenderer::publish(reticleFrame, weaponGenerationKey,
                 { raycast.hit != 0 ? hitPoint : ray.direction, raycast.hit != 0 }, ray.direction,
-                settings.reticleVisibilityAssist, settings.reticleBrightness);
+                settings.reticleVisibilityAssist, settings.reticleBrightness, settings.stereoDiagnostics);
         }
         const auto normalFlag =
             static_cast<std::uint32_t>(
@@ -549,6 +550,14 @@ namespace rock_emitters
                 }
                 hideHitEffects();
             } else {
+                const auto now=GetTickCount64();
+                if(settings.stereoDiagnostics && now-_lastSurfaceDiagnostic>=2000) {
+                    _lastSurfaceDiagnostic=now;
+                    logger::info("Laser surface generation={} hitDistance={:.4f} hit=({:.4f},{:.4f},{:.4f}) normalValid={} normal=({:.6f},{:.6f},{:.6f}) marker=({:.4f},{:.4f},{:.4f}) renderRadius={:.4f} planeOffset={:.4f} spillOffset={:.4f}",
+                        weaponGenerationKey,raycast.hitDistanceGame,hitPoint.x,hitPoint.y,hitPoint.z,normalValid,
+                        hitPose.normal.x,hitPose.normal.y,hitPose.normal.z,hitPose.centerGame.x,hitPose.centerGame.y,hitPose.centerGame.z,
+                        hitPose.renderRadiusGame,settings.dotSurfaceOffsetGame,settings.hitLightSurfaceOffsetGame);
+                }
                 if (!settings.dotEnabled) {
                     _laserDot.hide();
                 } else {

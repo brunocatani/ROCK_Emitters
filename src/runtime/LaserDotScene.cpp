@@ -22,24 +22,12 @@ namespace rock_emitters
             kCreateDefaultEffectPropertyRva = 0x2939800;
         constexpr std::size_t
             kEffectMaterialBaseColorScaleOffset = 0x74;
-        constexpr std::size_t kSphereSegments = 16;
-        constexpr std::size_t kSphereStacks = 8;
-        constexpr std::size_t kSphereLayerCount = 3;
-        constexpr std::size_t kSphereVerticesPerLayer =
-            2 + (kSphereStacks - 1) * kSphereSegments;
-        constexpr std::size_t kSphereTrianglesPerLayer =
-            2 * kSphereSegments +
-            (kSphereStacks - 2) * kSphereSegments * 2;
-        constexpr std::size_t kSphereVertexCount =
-            kSphereVerticesPerLayer * kSphereLayerCount;
-        constexpr std::size_t kSphereTriangleCount =
-            kSphereTrianglesPerLayer * kSphereLayerCount;
-        constexpr std::size_t kSphereIndexCount =
-            kSphereTriangleCount * 3;
-
-        static_assert(
-            kSphereVertexCount <=
-            std::numeric_limits<std::uint16_t>::max());
+        constexpr std::size_t kSpotSegments = 32;
+        constexpr std::size_t kSpotRings = 3;
+        constexpr std::size_t kSpotVertexCount = 1 + kSpotSegments*kSpotRings;
+        constexpr std::size_t kSpotTriangleCount = kSpotSegments*(1+2*(kSpotRings-1));
+        constexpr std::size_t kSpotIndexCount = kSpotTriangleCount*3;
+        static_assert(kSpotVertexCount<=std::numeric_limits<std::uint16_t>::max());
 
         using CreateTriShape = RE::BSTriShape* (*)(
             void*,
@@ -52,33 +40,14 @@ namespace rock_emitters
         using CreateDefaultEffectProperty =
             RE::NiShadeProperty* (*)(void*, bool, bool);
 
-        struct SphereLayer
-        {
-            float radius;
-            float alpha;
-            float whiten;
-        };
-
-        /*
-         * These concentric shells intentionally accumulate under additive
-         * blending. kTwoSided renders both faces of each closed shell, so the
-         * per-face alpha is half the former planar target: the outer shell
-         * remains compact at the default configured scale, while only the
-         * inner shells concentrate enough energy to bloom.
-         */
-        constexpr std::array<SphereLayer, kSphereLayerCount> kSphereLayers{
-            SphereLayer{1.0f, 0.075f, 0.0f},
-            SphereLayer{0.42f, 0.275f, 0.10f},
-            SphereLayer{0.14f, 0.50f, 0.85f},
-        };
-
-        struct SphereMesh
-        {
-            std::array<RE::NiPoint3, kSphereVertexCount> positions{};
-            std::array<RE::NiPoint2, kSphereVertexCount>
-                textureCoordinates{};
-            std::array<RE::NiColorA, kSphereVertexCount> colors{};
-            std::array<std::uint16_t, kSphereIndexCount> indices{};
+        struct SpotRing {float radius,alpha,whiten;};
+        constexpr std::array<SpotRing,kSpotRings> kSpotProfile{
+            SpotRing{0.14f,1.0f,0.85f},SpotRing{0.42f,0.35f,0.10f},SpotRing{1.0f,0.0f,0.0f}};
+        struct SpotMesh {
+            std::array<RE::NiPoint3,kSpotVertexCount> positions{};
+            std::array<RE::NiPoint2,kSpotVertexCount> textureCoordinates{};
+            std::array<RE::NiColorA,kSpotVertexCount> colors{};
+            std::array<std::uint16_t,kSpotIndexCount> indices{};
         };
 
         void setMaterialNeedsUpdate(
@@ -150,143 +119,33 @@ namespace rock_emitters
                 emissionScale);
         }
 
-        [[nodiscard]] SphereMesh buildSphereMesh(laser_appearance::Color color) noexcept
+        [[nodiscard]] SpotMesh buildSpotMesh(laser_appearance::Color color) noexcept
         {
-            SphereMesh mesh{};
-            std::size_t output = 0;
-            for (std::size_t layerIndex = 0;
-                 layerIndex < kSphereLayers.size();
-                 ++layerIndex) {
-                const auto& layer = kSphereLayers[layerIndex];
-                const auto rgb=laser_appearance::rgb(color,layer.whiten);
-                const RE::NiColorA layerColor{rgb[0],rgb[1],rgb[2],layer.alpha};
-                const std::size_t base =
-                    layerIndex * kSphereVerticesPerLayer;
-                const std::size_t top = base;
-                const std::size_t bottom =
-                    base + kSphereVerticesPerLayer - 1;
-                mesh.positions[top] = {
-                    0.0f,
-                    0.0f,
-                    layer.radius,
-                };
-                mesh.textureCoordinates[top] = { 0.5f, 0.0f };
-                mesh.colors[top] = layerColor;
-
-                for (std::size_t stack = 1;
-                     stack < kSphereStacks;
-                     ++stack) {
-                    const float polar =
-                        std::numbers::pi_v<float> *
-                        static_cast<float>(stack) /
-                        static_cast<float>(kSphereStacks);
-                    const float ringRadius =
-                        std::sin(polar) * layer.radius;
-                    const float z =
-                        std::cos(polar) * layer.radius;
-                    for (std::size_t segment = 0;
-                         segment < kSphereSegments;
-                         ++segment) {
-                        const float azimuth =
-                            2.0f *
-                            std::numbers::pi_v<float> *
-                            static_cast<float>(segment) /
-                            static_cast<float>(
-                                kSphereSegments);
-                        const std::size_t vertex =
-                            base + 1 +
-                            (stack - 1) * kSphereSegments +
-                            segment;
-                        mesh.positions[vertex] = {
-                            std::cos(azimuth) * ringRadius,
-                            std::sin(azimuth) * ringRadius,
-                            z,
-                        };
-                        mesh.textureCoordinates[vertex] = {
-                            static_cast<float>(segment) /
-                                static_cast<float>(
-                                    kSphereSegments),
-                            static_cast<float>(stack) /
-                                static_cast<float>(
-                                    kSphereStacks),
-                        };
-                        mesh.colors[vertex] = layerColor;
-                    }
+            SpotMesh mesh{};
+            const auto core=laser_appearance::rgb(color,0.85f);
+            mesh.colors[0]={core[0],core[1],core[2],1.0f};
+            mesh.textureCoordinates[0]={0.5f,0.5f};
+            for(std::size_t ring=0;ring<kSpotRings;++ring) {
+                const auto profile=kSpotProfile[ring];const auto rgb=laser_appearance::rgb(color,profile.whiten);
+                for(std::size_t segment=0;segment<kSpotSegments;++segment) {
+                    const auto angle=2*std::numbers::pi_v<float>*float(segment)/float(kSpotSegments);
+                    const float x=std::cos(angle)*profile.radius,y=std::sin(angle)*profile.radius;
+                    const auto i=1+ring*kSpotSegments+segment;
+                    mesh.positions[i]={x,y,0};mesh.textureCoordinates[i]={0.5f+x*0.5f,0.5f+y*0.5f};
+                    mesh.colors[i]={rgb[0],rgb[1],rgb[2],profile.alpha};
                 }
-
-                mesh.positions[bottom] = {
-                    0.0f,
-                    0.0f,
-                    -layer.radius,
-                };
-                mesh.textureCoordinates[bottom] = { 0.5f, 1.0f };
-                mesh.colors[bottom] = layerColor;
-
-                const std::size_t firstRing = base + 1;
-                for (std::size_t segment = 0;
-                     segment < kSphereSegments;
-                     ++segment) {
-                    const std::size_t next =
-                        (segment + 1) % kSphereSegments;
-                    mesh.indices[output++] =
-                        static_cast<std::uint16_t>(top);
-                    mesh.indices[output++] =
-                        static_cast<std::uint16_t>(
-                            firstRing + segment);
-                    mesh.indices[output++] =
-                        static_cast<std::uint16_t>(
-                            firstRing + next);
-                }
-
-                for (std::size_t stack = 0;
-                     stack < kSphereStacks - 2;
-                     ++stack) {
-                    const std::size_t upper =
-                        firstRing + stack * kSphereSegments;
-                    const std::size_t lower =
-                        upper + kSphereSegments;
-                    for (std::size_t segment = 0;
-                         segment < kSphereSegments;
-                         ++segment) {
-                        const std::size_t next =
-                            (segment + 1) % kSphereSegments;
-                        mesh.indices[output++] =
-                            static_cast<std::uint16_t>(
-                                upper + segment);
-                        mesh.indices[output++] =
-                            static_cast<std::uint16_t>(
-                                lower + segment);
-                        mesh.indices[output++] =
-                            static_cast<std::uint16_t>(
-                                lower + next);
-                        mesh.indices[output++] =
-                            static_cast<std::uint16_t>(
-                                upper + segment);
-                        mesh.indices[output++] =
-                            static_cast<std::uint16_t>(
-                                lower + next);
-                        mesh.indices[output++] =
-                            static_cast<std::uint16_t>(
-                                upper + next);
-                    }
-                }
-
-                const std::size_t lastRing =
-                    firstRing +
-                    (kSphereStacks - 2) * kSphereSegments;
-                for (std::size_t segment = 0;
-                     segment < kSphereSegments;
-                     ++segment) {
-                    const std::size_t next =
-                        (segment + 1) % kSphereSegments;
-                    mesh.indices[output++] =
-                        static_cast<std::uint16_t>(bottom);
-                    mesh.indices[output++] =
-                        static_cast<std::uint16_t>(
-                            lastRing + next);
-                    mesh.indices[output++] =
-                        static_cast<std::uint16_t>(
-                            lastRing + segment);
+            }
+            std::size_t index=0;
+            for(std::size_t segment=0;segment<kSpotSegments;++segment) {
+                const auto next=(segment+1)%kSpotSegments;
+                mesh.indices[index++]=0;mesh.indices[index++]=std::uint16_t(1+segment);mesh.indices[index++]=std::uint16_t(1+next);
+            }
+            for(std::size_t ring=1;ring<kSpotRings;++ring) {
+                const auto inner=1+(ring-1)*kSpotSegments,outer=1+ring*kSpotSegments;
+                for(std::size_t segment=0;segment<kSpotSegments;++segment) {
+                    const auto next=(segment+1)%kSpotSegments;
+                    mesh.indices[index++]=std::uint16_t(inner+segment);mesh.indices[index++]=std::uint16_t(outer+segment);mesh.indices[index++]=std::uint16_t(outer+next);
+                    mesh.indices[index++]=std::uint16_t(inner+segment);mesh.indices[index++]=std::uint16_t(outer+next);mesh.indices[index++]=std::uint16_t(inner+next);
                 }
             }
             return mesh;
@@ -360,14 +219,14 @@ namespace rock_emitters
             return false;
         }
 
-        auto mesh = buildSphereMesh(color);
+        auto mesh = buildSpotMesh(color);
         RE::NiPointer<RE::BSTriShape> shape{
             createTriShape(
                 manager,
                 static_cast<std::uint32_t>(
-                    kSphereTriangleCount),
+                    kSpotTriangleCount),
                 static_cast<std::uint32_t>(
-                    kSphereVertexCount),
+                    kSpotVertexCount),
                 mesh.positions.data(),
                 mesh.textureCoordinates.data(),
                 mesh.colors.data(),
@@ -445,7 +304,7 @@ namespace rock_emitters
         auto& runtimeData = shape->GetRuntimeData();
         runtimeData.properties[0] = std::move(alphaProperty);
         runtimeData.properties[1] = std::move(effectProperty);
-        shape->name = RE::BSFixedString("ROCK_LaserDotSphere");
+        shape->name = RE::BSFixedString("ROCK_LaserSurfaceSpot");
         shape->fadeAmount = 1.0f;
         setMaterialNeedsUpdate(shape.get(), true);
         fo4vr_scene::setAppCulled(shape.get(), true);
@@ -457,13 +316,13 @@ namespace rock_emitters
         _emissionScale = emissionScale;
         _factoryFailureLogged = false;
         logger::info(
-            "Created persistent angle-independent laser-dot sphere "
-            "at {:.3f}x emission ({} shells, {} vertices, {} "
+            "Created persistent surface-aligned laser spot "
+            "at {:.3f}x emission ({} rings, {} vertices, {} "
             "triangles).",
             _emissionScale,
-            kSphereLayerCount,
-            kSphereVertexCount,
-            kSphereTriangleCount);
+            kSpotRings,
+            kSpotVertexCount,
+            kSpotTriangleCount);
         return true;
     }
 
@@ -554,20 +413,10 @@ namespace rock_emitters
         }
 
         RE::NiTransform desiredWorld{};
-        desiredWorld.translate = {
-            pose.centerGame.x +
-                pose.normal.x *
-                    pose.configuredRadiusGame,
-            pose.centerGame.y +
-                pose.normal.y *
-                    pose.configuredRadiusGame,
-            pose.centerGame.z +
-                pose.normal.z *
-                    pose.configuredRadiusGame,
-        };
-        desiredWorld.rotate.entry[0][0] = 1.0f;
-        desiredWorld.rotate.entry[1][1] = 1.0f;
-        desiredWorld.rotate.entry[2][2] = 1.0f;
+        desiredWorld.translate={pose.centerGame.x,pose.centerGame.y,pose.centerGame.z};
+        desiredWorld.rotate.entry[0][0]=pose.tangentX.x;desiredWorld.rotate.entry[0][1]=pose.tangentX.y;desiredWorld.rotate.entry[0][2]=pose.tangentX.z;
+        desiredWorld.rotate.entry[1][0]=pose.tangentY.x;desiredWorld.rotate.entry[1][1]=pose.tangentY.y;desiredWorld.rotate.entry[1][2]=pose.tangentY.z;
+        desiredWorld.rotate.entry[2][0]=pose.normal.x;desiredWorld.rotate.entry[2][1]=pose.normal.y;desiredWorld.rotate.entry[2][2]=pose.normal.z;
         desiredWorld.scale = pose.renderRadiusGame;
         if (!fo4vr_scene::finiteTransform(desiredWorld) ||
             !_parent ||

@@ -30,7 +30,7 @@ namespace rock_emitters
         static bool writeNativeDimmer(RE::NiAVObject*, float) noexcept;
 
     private:
-        [[nodiscard]] bool ensureLight(float intensity, bool directional = false) noexcept;
+        [[nodiscard]] bool ensureLight(float intensity, bool directional = false, float impactRadiusGame = 96.0f) noexcept;
         [[nodiscard]] bool ensureAttached() noexcept;
 
         RE::NiPointer<RE::NiAVObject> _light;

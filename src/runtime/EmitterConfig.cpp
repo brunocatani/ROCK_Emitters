@@ -35,6 +35,7 @@ namespace rock_emitters
             "bDotEnabled = true\n"
             "bHitLightEnabled = true\n"
             "bDebugVisualizer = false\n"
+            "bStereoDiagnostics = false\n"
             "fDotRadius = 0.55\n"
             "fDotEmissionScale = 32.0\n"
             "fDotNearEmissionScale = 64.0\n"
@@ -175,6 +176,7 @@ namespace rock_emitters
             bool dotEnabledSeen = false;
             bool hitLightEnabledSeen = false;
             bool debugVisualizerSeen = false;
+            bool stereoDiagnosticsSeen = false;
             bool correctedReticlesSeen = false;
             bool reticleVisibilityAssistSeen = false;
             bool reticleBrightnessSeen = false;
@@ -259,6 +261,9 @@ namespace rock_emitters
                         return std::nullopt;
                     }
                     enabledSeen = true;
+                } else if (equalsIgnoreCase(key,"bStereoDiagnostics")) {
+                    if(stereoDiagnosticsSeen || !parseBool(value,settings.stereoDiagnostics)) {error="duplicate or invalid bStereoDiagnostics";return std::nullopt;}
+                    stereoDiagnosticsSeen=true;
                 } else if (equalsIgnoreCase(key,"fHitLightRadius")) {
                     if(hitLightRadiusSeen || !parseFloat(value,settings.hitLightRadiusGame) || settings.hitLightRadiusGame<1.0f || settings.hitLightRadiusGame>512.0f) {
                         error="duplicate or invalid [Main] fHitLightRadius (1..512)";return std::nullopt;
@@ -504,6 +509,7 @@ namespace rock_emitters
                 .debugVisualizer =
                     _debugVisualizer.load(
                         std::memory_order_relaxed),
+                .stereoDiagnostics = _stereoDiagnostics.load(std::memory_order_relaxed),
                 .correctedReticles = _correctedReticles.load(std::memory_order_relaxed),
                 .reticleVisibilityAssist = _reticleVisibilityAssist.load(std::memory_order_relaxed),
                 .reticleBrightness = _reticleBrightness.load(std::memory_order_relaxed),
@@ -553,6 +559,7 @@ namespace rock_emitters
         _debugVisualizer.store(
             settings.debugVisualizer,
             std::memory_order_relaxed);
+        _stereoDiagnostics.store(settings.stereoDiagnostics,std::memory_order_relaxed);
         _correctedReticles.store(settings.correctedReticles, std::memory_order_relaxed);
         _reticleVisibilityAssist.store(settings.reticleVisibilityAssist, std::memory_order_relaxed);
         _reticleBrightness.store(settings.reticleBrightness, std::memory_order_relaxed);

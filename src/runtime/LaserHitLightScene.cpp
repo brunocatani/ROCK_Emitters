@@ -15,21 +15,17 @@ namespace rock_emitters
     namespace
     {
         constexpr std::uintptr_t kCreatePointLightRva = 0x1C27DB0;
-        constexpr std::uintptr_t
-            kRegisterRendererLightRva = 0x27E9C30;
+        constexpr std::uintptr_t kRegisterShadowLightRva = 0x27E9CD0;
         constexpr std::uintptr_t
             kUnregisterRendererLightRva = 0x27EA6F0;
         constexpr std::uintptr_t
             kSceneGraphSingletonRva = 0x6879520;
 
         constexpr REL::ID kPointLightVtableId{ 496353 };
-        constexpr REL::ID kRegisterRendererLightId{ 1029787 };
         constexpr REL::ID kUnregisterRendererLightId{ 1158402 };
         constexpr REL::ID kSceneGraphSingletonId{ 1327069 };
 
         using CreatePointLight = RE::NiAVObject* (*)();
-        using RegisterRendererLight =
-            RE::NiRefObject* (*)(void*, RE::NiAVObject*, bool);
         using UnregisterRendererLight =
             void (*)(void*, RE::NiAVObject*);
 
@@ -85,7 +81,6 @@ namespace rock_emitters
         struct LightBindings final
         {
             CreatePointLight createPointLight{ nullptr };
-            RegisterRendererLight registerRendererLight{ nullptr };
             UnregisterRendererLight unregisterRendererLight{ nullptr };
             void* sceneGraph{ nullptr };
             std::uintptr_t pointLightVtable{ 0 };
@@ -97,10 +92,6 @@ namespace rock_emitters
             static REL::Relocation<CreatePointLight>
                 createPointLight{
                     REL::Offset(kCreatePointLightRva)
-                };
-            static REL::Relocation<RegisterRendererLight>
-                registerRendererLight{
-                    kRegisterRendererLightId
                 };
             static REL::Relocation<UnregisterRendererLight>
                 unregisterRendererLight{
@@ -116,9 +107,6 @@ namespace rock_emitters
 
             if (createPointLight.address() !=
                     REL::Offset(kCreatePointLightRva).address() ||
-                registerRendererLight.address() !=
-                    REL::Offset(
-                        kRegisterRendererLightRva).address() ||
                 unregisterRendererLight.address() !=
                     REL::Offset(
                         kUnregisterRendererLightRva).address() ||
@@ -136,8 +124,6 @@ namespace rock_emitters
 
             bindings = {
                 .createPointLight = createPointLight.get(),
-                .registerRendererLight =
-                    registerRendererLight.get(),
                 .unregisterRendererLight =
                     unregisterRendererLight.get(),
                 .sceneGraph = sceneGraph,
@@ -145,7 +131,6 @@ namespace rock_emitters
                     pointLightVtable.address(),
             };
             return bindings.createPointLight &&
-                   bindings.registerRendererLight &&
                    bindings.unregisterRendererLight &&
                    bindings.pointLightVtable != 0;
         }
@@ -182,7 +167,7 @@ namespace rock_emitters
     }
 
     bool LaserHitLightScene::ensureLight(
-        const float intensity, const bool directional) noexcept
+        const float intensity, const bool directional, const float impactRadiusGame) noexcept
     {
         if (directional && !_gobo) {
             if (!_factoryFailureLogged) logger::error("Weapon flashlight gobo unavailable; data-ready preload did not produce a texture.");
@@ -236,13 +221,10 @@ namespace rock_emitters
         light->fadeAmount = 1.0f;
         fo4vr_scene::setAppCulled(light.get(), true);
 
-        /*
-         * 0x1427E9C30 always creates the basic non-shadow BSLight proxy.
-         * The third argument populates a separate descriptor flag; its
-         * shadow-selector byte is hard-coded to zero by the wrapper.
-         */
+        // Both owned lights use the native shadow factory. Impact illumination
+        // must be occluded by walls even though its footprint is very small.
         RE::NiPointer<RE::NiRefObject> rendererProxy;
-        if (directional) {
+        {
             // FO4VR 0x27E9CD0 descriptor, independently witnessed by native
             // LIGH creation at 0x306A50 and cone registration at 0xC866A0.
             // Use the engine cone proxy, not NiSpotLight (which it rejects).
@@ -265,22 +247,47 @@ namespace rock_emitters
             static_assert(offsetof(Descriptor,angle)==8 && offsetof(Descriptor,range)==0x18);
             static_assert(offsetof(Descriptor,geometryType)==0x48 && offsetof(Descriptor,gobo)==0x50);
             static_assert(sizeof(Descriptor)==0xA0);
-            descriptor.gobo=_gobo.get();
-            const auto address=REL::Offset(0x27E9CD0).address();
+            const auto address=REL::Offset(kRegisterShadowLightRva).address();
             constexpr std::array<std::uint8_t,10> signature{0x48,0x89,0x6C,0x24,0x18,0x48,0x89,0x74,0x24,0x20};
             if (std::memcmp(reinterpret_cast<const void*>(address),signature.data(),signature.size()) != 0) {
-                if (!_factoryFailureLogged) logger::error("Weapon flashlight cone registration signature rejected.");
+                if (!_factoryFailureLogged) logger::error("Native shadow-light registration signature rejected.");
                 _factoryFailureLogged=true;return false;
             }
-            using RegisterCone = RE::NiRefObject* (*)(void*,RE::NiAVObject*,const Descriptor*);
-            rendererProxy.reset(reinterpret_cast<RegisterCone>(address)(bindings.sceneGraph,light.get(),&descriptor));
-        } else {
-            rendererProxy.reset(bindings.registerRendererLight(bindings.sceneGraph,light.get(),true));
+            descriptor.gobo=directional ? _gobo.get() : nullptr;
+            if (!directional) {
+                // The native omni LIGH path copies this same engine threshold
+                // (0x3071DF), then the factory selects two shadow hemispheres
+                // at 0x27E9DC4..0x27E9DFA. No guessed angle or shadow layout.
+                const auto readInstruction=REL::Offset(0x27E9DC4).address();
+                constexpr std::array<std::uint8_t,3> comparePrefix{0x0F,0x2F,0x05};
+                if(std::memcmp(reinterpret_cast<const void*>(readInstruction),comparePrefix.data(),comparePrefix.size())!=0) {
+                    if(!_factoryFailureLogged) logger::error("Impact shadow-angle read signature rejected.");
+                    _factoryFailureLogged=true;return false;
+                }
+                std::int32_t displacement{};
+                std::memcpy(&displacement,reinterpret_cast<const void*>(readInstruction+3),sizeof(displacement));
+                const auto angleAddress=readInstruction+7+displacement;
+                if(angleAddress!=REL::Offset(0x6878B74).address()) {
+                    if(!_factoryFailureLogged) logger::error("Impact shadow-angle address rejected.");
+                    _factoryFailureLogged=true;return false;
+                }
+                const auto angle=*reinterpret_cast<const float*>(angleAddress);
+                if(!std::isfinite(angle) || angle<=0) {
+                    if(!_factoryFailureLogged) logger::error("Impact shadow-angle unavailable: {}",angle);
+                    _factoryFailureLogged=true;return false;
+                }
+                descriptor.angle=angle;descriptor.geometryType=2;
+                descriptor.nearDistance=0.05f;descriptor.range=impactRadiusGame;
+                descriptor.shadowBias=0.005f;
+                pointLightLayout(light.get())->radiusGame={impactRadiusGame,impactRadiusGame,impactRadiusGame};
+            }
+            using RegisterShadow = RE::NiRefObject* (*)(void*,RE::NiAVObject*,const Descriptor*);
+            rendererProxy.reset(reinterpret_cast<RegisterShadow>(address)(bindings.sceneGraph,light.get(),&descriptor));
         }
         if (!rendererProxy) {
             if (!_factoryFailureLogged) {
                 logger::error(
-                    "FO4VR rejected the non-shadow renderer proxy for "
+                    "FO4VR rejected the shadow renderer proxy for "
                     "the laser hit light.");
                 _factoryFailureLogged = true;
             }
@@ -292,7 +299,7 @@ namespace rock_emitters
         _light = std::move(light);
         _rendererProxy = std::move(rendererProxy);
         _factoryFailureLogged = false;
-        logger::info("Created persistent native {} light.",directional ? "weapon cone/shadow" : "laser impact");
+        logger::info("Created persistent native {} light.",directional ? "weapon cone/shadow" : "laser impact/omni-shadow");
         return true;
     }
 
@@ -340,7 +347,7 @@ namespace rock_emitters
             intensity <= 0.0f ||
             !std::isfinite(surfaceOffsetGame) ||
             surfaceOffsetGame < 0.0f ||
-            !ensureLight(intensity) ||
+            !ensureLight(intensity,false,radiusGame) ||
             !ensureAttached()) {
             hide();
             return false;

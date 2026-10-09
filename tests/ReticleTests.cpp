@@ -1,3 +1,4 @@
+#include "runtime/ReticleStereo.h"
 #include "runtime/ReticlePolicy.h"
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
@@ -759,6 +760,22 @@ namespace
 int main(int argc, char** argv)
 {
     try {
+        {
+            using namespace DirectX;
+            for(float eyeX : {-2.25f,2.25f}) {
+                const rock_emitters::reticle_policy::Vec3 expected{-70000.0f+eyeX,80000.0f,7400.0f};
+                const XMFLOAT4 origin{-69996.0f+eyeX*0.25f,80002.0f,7399.0f,0};
+                const auto view=XMMatrixLookToLH(XMVectorSet(expected.x-origin.x,expected.y-origin.y,expected.z-origin.z,1),
+                    XMVectorSet(0.3f,1.0f,0.1f,0),XMVectorSet(0,0,1,0));
+                const auto projection=XMMatrixPerspectiveOffCenterLH(-0.10f+eyeX*0.001f,0.12f+eyeX*0.001f,-0.11f,0.09f,0.1f,5000.0f);
+                XMFLOAT4X4 matrix;XMStoreFloat4x4(&matrix,XMMatrixMultiply(view,projection));
+                rock_emitters::reticle_policy::Vec3 recovered;
+                expect(rock_emitters::reticle_stereo::recoverEye(matrix,origin,recovered) &&
+                    std::abs(recovered.x-expected.x)<0.01f && std::abs(recovered.y-expected.y)<0.01f && std::abs(recovered.z-expected.z)<0.01f,
+                    "Independently rebased asymmetric eye projection must recover the corresponding eye");
+            }
+        }
+
         if (argc==2) return fixtureProbe(argv[1]);
         if (argc==3 && std::string_view(argv[1])=="--visibility-fixtures") {
             shaderTests(argv[2]);
