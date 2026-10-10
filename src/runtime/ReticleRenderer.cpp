@@ -5,6 +5,7 @@
 #include "runtime/WeaponEmitterScene.h"
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
+#include "runtime/ReticleRunPass.h"
 #include "runtime/ReticleBatchRouting.h"
 #include "runtime/ReticlePassSubmission.h"
 #include "runtime/ReticleQualification.h"
@@ -21,6 +22,7 @@
 #include <d3dcompiler.h>
 #include <wrl/client.h>
 #include <mutex>
+#include <span>
 #include <vector>
 
 namespace rock_emitters
@@ -309,6 +311,26 @@ namespace rock_emitters
         template<class T> bool read(std::uintptr_t p, T& value) noexcept
         {
             return readBytes(p, &value, sizeof(value));
+        }
+
+        bool executable(std::uintptr_t address) noexcept
+        {
+            MEMORY_BASIC_INFORMATION page{};
+            if (!VirtualQuery(reinterpret_cast<const void*>(address), &page, sizeof(page)) ||
+                page.State != MEM_COMMIT || (page.Protect & PAGE_GUARD)) return false;
+            const auto protection = page.Protect & 0xFF;
+            return protection == PAGE_EXECUTE || protection == PAGE_EXECUTE_READ ||
+                protection == PAGE_EXECUTE_READWRITE || protection == PAGE_EXECUTE_WRITECOPY;
+        }
+
+        std::string signatureText(std::span<const std::uint8_t> bytes)
+        {
+            std::string text;
+            for (const auto byte : bytes) {
+                if (!text.empty()) text += ' ';
+                text += fmt::format("{:02X}", byte);
+            }
+            return text;
         }
 
         std::uintptr_t ripAddress(std::uintptr_t instruction,
@@ -1249,47 +1271,73 @@ namespace rock_emitters
                 s.stage.store(Stage::ShaderCompile); return false;
             }
             const auto base = REL::Module::get().base();
-            s.contextSlot = ripAddress(base + 0x1D8E859, { 0x48, 0x8B, 0x15 });
-            s.stereoSlot = ripAddress(base + 0x1D8E7DA, { 0x48, 0x8B, 0x1D });
-            s.renderer = ripAddress(base + 0x2890DA6, { 0x48, 0x8D, 0x0D });
-            s.effectMaterialVtable = ripAddress(base + 0x289447E, { 0x48, 0x8D, 0x05 });
-            s.effectShaderVtable = ripAddress(base + 0x28CE595, { 0x48, 0x8D, 0x05 });
-            bool valid = s.contextSlot && s.stereoSlot && s.renderer && s.effectShaderVtable && s.effectMaterialVtable &&
-                s.effectMaterialVtable == ripAddress(base + 0x28945DF, { 0x48, 0x8D, 0x05 }) &&
-                s.effectShaderVtable == ripAddress(base + 0x28D6BDA, { 0x48, 0x8D, 0x05 });
-            std::array<std::uint8_t, reticle_draw_hook::entrySignature.size()> entryBytes{};
-            valid = valid && read(base + kDrawPass, entryBytes) && entryBytes == reticle_draw_hook::entrySignature;
-            std::array<std::uint8_t, reticle_draw_hook::batchEntrySignature.size()> batchBytes{};
-            valid = valid && read(base + kDrawBatches, batchBytes) && batchBytes == reticle_draw_hook::batchEntrySignature;
-            const auto hasSignature = [&](std::uintptr_t rva, std::initializer_list<std::uint8_t> expected) {
-                std::array<std::uint8_t, 16> actual{};
-                return expected.size() <= actual.size() && readBytes(base + rva, actual.data(), expected.size()) &&
-                    std::equal(expected.begin(), expected.end(), actual.begin());
+            bool valid = true;
+            const auto checkSignature = [&](std::uintptr_t rva, std::span<const std::uint8_t> expected) {
+                std::array<std::uint8_t, 32> actual{};
+                const bool readable = expected.size() <= actual.size() && readBytes(base + rva, actual.data(), expected.size());
+                const bool matches = readable && std::equal(expected.begin(), expected.end(), actual.begin());
+                if (!matches) {
+                    valid = false;
+                    logger::error("Reticle native check failed at Fallout4VR.exe+0x{:X}: expected=[{}] actual=[{}].",
+                        rva, signatureText(expected), readable ? signatureText({ actual.data(), expected.size() }) : "unreadable");
+                }
             };
-            valid = valid &&
-                hasSignature(kWaitForPackets, { 0x40,0x56,0x48,0x83,0xEC,0x40,0x33,0xC0 }) &&
-                hasSignature(kRunPackets, { 0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10 }) &&
-                hasSignature(kRunPass, { 0x48,0x89,0x74,0x24,0x20,0x88,0x54,0x24,0x10 }) &&
-                hasSignature(kRestorePass, { 0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0xD9 }) &&
-                hasSignature(0x28CF0E1, { 0xF3,0x0F,0x10,0x47,0x38,0xF3,0x0F,0x59,0x47,0x74 }) &&
-                hasSignature(0x28CEF3A, { 0x8B,0x47,0x0C,0x89,0x02 }) &&
-                hasSignature(0x1D9A695, { 0x48,0xC1,0xE8,0x06 }) &&
-                hasSignature(0x28CEEFA, { 0x4C,0x8B,0x47,0x48 }) &&
-                hasSignature(0x28CEF0B, { 0x4D,0x8B,0x40,0x38 }) &&
-                hasSignature(0x27DC180, { 0x4D,0x8B,0x10 }) &&
-                hasSignature(0x1C24D45, {0x48,0x8D,0x4B,0x10}) &&
-                hasSignature(0x1C241F6, {0x48,0x8D,0x4B,0x10}) &&
-                hasSignature(0x1D568EF, {0xC6,0x83,0x98,0x01,0x00,0x00,0x08}) &&
-                hasSignature(0x1D569AD, {0xC6,0x83,0x98,0x01,0x00,0x00,0x08}) &&
-                hasSignature(0x28D1247, {0x0F,0xB6,0x41,0x2A}) &&
-                hasSignature(0x28D4E1D, {0x0F,0xB6,0x41,0x2A});
-            valid = valid &&
-                hasSignature(0x2890396, {0x44,0x89,0x4B,0x48}) &&
-                hasSignature(0x2890683, {0x41,0xB8,0x58,0,0,0}) &&
-                hasSignature(0x279F61B, {0x83,0xC8,0x04});
+            const auto checkBytes = [&](std::uintptr_t rva, std::initializer_list<std::uint8_t> expected) {
+                checkSignature(rva, { expected.begin(), expected.size() });
+            };
+            const auto resolveRip = [&](std::uintptr_t rva, const std::array<std::uint8_t, 3>& prefix) {
+                checkSignature(rva, prefix);
+                const auto resolved = ripAddress(base + rva, prefix);
+                if (!resolved) valid = false;
+                return resolved;
+            };
+            s.contextSlot = resolveRip(0x1D8E859, { 0x48, 0x8B, 0x15 });
+            s.stereoSlot = resolveRip(0x1D8E7DA, { 0x48, 0x8B, 0x1D });
+            s.renderer = resolveRip(0x2890DA6, { 0x48, 0x8D, 0x0D });
+            s.effectMaterialVtable = resolveRip(0x289447E, { 0x48, 0x8D, 0x05 });
+            s.effectShaderVtable = resolveRip(0x28CE595, { 0x48, 0x8D, 0x05 });
+            const auto materialWitness = resolveRip(0x28945DF, { 0x48, 0x8D, 0x05 });
+            const auto shaderWitness = resolveRip(0x28D6BDA, { 0x48, 0x8D, 0x05 });
+            if (s.effectMaterialVtable != materialWitness || s.effectShaderVtable != shaderWitness) {
+                valid = false;
+                logger::error("Reticle vtable witnesses disagree: material=0x{:X}/0x{:X}, shader=0x{:X}/0x{:X}.",
+                    s.effectMaterialVtable, materialWitness, s.effectShaderVtable, shaderWitness);
+            }
+            // These two entries are overwritten by us; their prologues must
+            // remain exact. The RunPass callee below is never overwritten.
+            checkSignature(kDrawPass, reticle_draw_hook::entrySignature);
+            checkSignature(kDrawBatches, reticle_draw_hook::batchEntrySignature);
+            const auto runPassEntry = reticle_run_pass::inspect(base + kRunPass, readBytes, executable);
+            if (!runPassEntry.valid) {
+                valid = false;
+                checkSignature(kRunPass, reticle_run_pass::entrySignature);
+                logger::error("Reticle RunPass entry is not a supported executable native call at Fallout4VR.exe+0x{:X}.", kRunPass);
+            } else if (runPassEntry.detour) {
+                logger::info("Reticle RunPass compatibility: preserving existing E9 detour at Fallout4VR.exe+0x{:X} -> 0x{:X}; native tail verified.",
+                    kRunPass, runPassEntry.detour);
+            }
+            // Check every witness even after a failure so one run identifies
+            // all conflicts instead of reporting only a generic rejection.
+            checkBytes(kWaitForPackets, { 0x40,0x56,0x48,0x83,0xEC,0x40,0x33,0xC0 });
+            checkBytes(kRunPackets, { 0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10 });
+            checkBytes(kRestorePass, { 0x40,0x53,0x48,0x83,0xEC,0x20,0x48,0x8B,0xD9 });
+            checkBytes(0x28CF0E1, { 0xF3,0x0F,0x10,0x47,0x38,0xF3,0x0F,0x59,0x47,0x74 });
+            checkBytes(0x28CEF3A, { 0x8B,0x47,0x0C,0x89,0x02 });
+            checkBytes(0x1D9A695, { 0x48,0xC1,0xE8,0x06 });
+            checkBytes(0x28CEEFA, { 0x4C,0x8B,0x47,0x48 });
+            checkBytes(0x28CEF0B, { 0x4D,0x8B,0x40,0x38 });
+            checkBytes(0x27DC180, { 0x4D,0x8B,0x10 });
+            checkBytes(0x1C24D45, {0x48,0x8D,0x4B,0x10});
+            checkBytes(0x1C241F6, {0x48,0x8D,0x4B,0x10});
+            checkBytes(0x1D568EF, {0xC6,0x83,0x98,0x01,0x00,0x00,0x08});
+            checkBytes(0x1D569AD, {0xC6,0x83,0x98,0x01,0x00,0x00,0x08});
+            checkBytes(0x28D1247, {0x0F,0xB6,0x41,0x2A});
+            checkBytes(0x28D4E1D, {0x0F,0xB6,0x41,0x2A});
+            checkBytes(0x2890396, {0x44,0x89,0x4B,0x48});
+            checkBytes(0x2890683, {0x41,0xB8,0x58,0,0,0});
+            checkBytes(0x279F61B, {0x83,0xC8,0x04});
             const std::array<std::uint8_t, 12> expectedRoot{ 0x84,0xD2,0x74,0x08,0x48,0x8B,0x81,0xE8,0x0F,0,0,0xC3 };
-            std::array<std::uint8_t, 12> rootBytes{};
-            valid = valid && read(base + kFirstPersonRoot, rootBytes) && rootBytes == expectedRoot;
+            checkSignature(kFirstPersonRoot, expectedRoot);
             if (!valid) {
                 s.stage.store(Stage::HookMismatch);
                 logger::error("Corrected reticles disabled: FO4VR native draw signature mismatch.");

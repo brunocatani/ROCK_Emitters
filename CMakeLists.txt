@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 4.2)
 
 set(NAME "ROCK_Emitters")
 set(FRIENDLY_NAME "ROCK Emitters")
-set(VERSION 0.7.2)
+set(VERSION 0.7.3)
 
 set(ROOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
 set(SOURCE_DIR "${ROOT_DIR}/src")
@@ -138,6 +138,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/runtime/ReticleRenderer.cpp"
   "${SOURCE_DIR}/runtime/ReticleRenderer.h"
   "${SOURCE_DIR}/runtime/ReticleDrawHook.h"
+  "${SOURCE_DIR}/runtime/ReticleRunPass.h"
   "${SOURCE_DIR}/runtime/ReticleFramePublication.h"
   "${SOURCE_DIR}/runtime/ReticleBatchRouting.h"
   "${SOURCE_DIR}/runtime/ReticlePassSubmission.h"

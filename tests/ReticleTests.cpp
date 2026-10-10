@@ -2,6 +2,7 @@
 #include "runtime/ReticlePolicy.h"
 #include "runtime/ReticleShaders.h"
 #include "runtime/ReticleDrawHook.h"
+#include "runtime/ReticleRunPass.h"
 #include "runtime/ReticleFramePublication.h"
 #include "runtime/ReticleBatchRouting.h"
 #include "runtime/ReticlePassSubmission.h"
@@ -53,6 +54,91 @@ namespace
     std::uint32_t interceptedBatchProbe(std::uintptr_t batch, std::uint8_t alpha, std::uintptr_t context)
     {
         return originalBatchProbe(batch, alpha, context) + 7;
+    }
+
+    using RunPassProbe = std::uint8_t (*)(void*, std::uint8_t, void*);
+    RunPassProbe originalRunPassProbe{};
+    unsigned runPassHookCalls{};
+    std::uint8_t interceptedRunPassProbe(void* pass, std::uint8_t alpha, void* context)
+    {
+        ++runPassHookCalls;
+        return originalRunPassProbe(pass, alpha, context) + 7;
+    }
+
+    void runPassCompatibilityTests()
+    {
+        struct ExecutableMemory
+        {
+            void* address = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            ~ExecutableMemory() { if (address) VirtualFree(address, 0, MEM_RELEASE); }
+        } memory;
+        expect(memory.address != nullptr, "allocate native-call compatibility fixture");
+        const auto address = reinterpret_cast<std::uintptr_t>(memory.address);
+        auto* code = static_cast<std::uint8_t*>(memory.address);
+        const auto read = [&](std::uintptr_t p, void* output, std::size_t size) noexcept {
+            if (p < address || size > 4096 || p - address > 4096 - size) return false;
+            std::memcpy(output, reinterpret_cast<const void*>(p), size);
+            return true;
+        };
+        const auto executable = [&](std::uintptr_t p) noexcept { return p >= address && p < address + 4096; };
+        const auto inspect = [&] { return reticle_run_pass::inspect(address, read, executable); };
+        std::copy(reticle_run_pass::entrySignature.begin(), reticle_run_pass::entrySignature.end(), code);
+        // Run the real native prologue, return pass + unsigned alpha + context,
+        // then balance every save. No engine objects are dereferenced here.
+        const std::array<std::uint8_t, 29> body{
+            0x8B,0xC1,0x0F,0xB6,0xD2,0x03,0xC2,0x41,0x03,0xC0,
+            0x48,0x83,0xC4,0x20,0x41,0x5F,0x41,0x5E,0x41,0x5D,0x41,0x5C,0x5F,
+            0x48,0x8B,0x74,0x24,0x20,0xC3
+        };
+        std::copy(body.begin(), body.end(), code + reticle_run_pass::entrySignature.size());
+        const auto call = reinterpret_cast<RunPassProbe>(code);
+        const auto native = inspect();
+        expect(native.valid && !native.detour, "unmodified RunPass remains supported");
+        FlushInstructionCache(GetCurrentProcess(), code, 4096);
+        expect(call(reinterpret_cast<void*>(3), 5, reinterpret_cast<void*>(11)) == 19, "native RunPass ABI fixture");
+
+        // MinHook's five-byte entry patch -> absolute relay -> foreign hook ->
+        // original trampoline. Validation must neither bypass nor rewrite it.
+        std::copy_n(code, 5, code + 128);
+        code[133] = 0xFF; code[134] = 0x25;
+        const auto resume = address + 5;
+        std::memcpy(code + 139, &resume, sizeof(resume));
+        originalRunPassProbe = reinterpret_cast<RunPassProbe>(code + 128);
+        code[256] = 0xFF; code[257] = 0x25;
+        const auto foreignHook = reinterpret_cast<std::uintptr_t>(&interceptedRunPassProbe);
+        std::memcpy(code + 262, &foreignHook, sizeof(foreignHook));
+        const auto setJump = [&](std::int32_t displacement) {
+            code[0] = 0xE9;
+            std::memcpy(code + 1, &displacement, sizeof(displacement));
+        };
+        setJump(251);
+        std::array<std::uint8_t, 22> before{};
+        std::copy_n(code, before.size(), before.begin());
+        const auto hooked = inspect();
+        expect(hooked.valid && hooked.detour == address + 256, "compatible five-byte detour is accepted");
+        expect(std::equal(before.begin(), before.end(), code), "validation preserves the existing hook bytes");
+        FlushInstructionCache(GetCurrentProcess(), code, 4096);
+        expect(call(reinterpret_cast<void*>(3), 5, reinterpret_cast<void*>(11)) == 26 && runPassHookCalls == 1,
+            "calling the validated entry runs the foreign hook and original with all arguments intact");
+        expect(originalRunPassProbe(reinterpret_cast<void*>(3), 5, reinterpret_cast<void*>(11)) == 19,
+            "foreign original trampoline remains usable");
+
+        code[5] ^= 1;
+        expect(!inspect().valid, "detour with a changed native tail is rejected");
+        code[5] ^= 1;
+        setJump(-5);
+        expect(!inspect().valid, "self-jump is rejected");
+        setJump(0);
+        expect(!inspect().valid, "jump into displaced prologue is rejected");
+        setJump(4091);
+        expect(!inspect().valid, "non-executable destination is rejected");
+        setJump(-6);
+        expect(!inspect().valid, "negative relative destination is checked without truncation");
+        setJump(251);
+        code[0] = 0xE8;
+        expect(!inspect().valid, "a CALL is not mistaken for a transparent entry detour");
+        expect(!reticle_run_pass::inspect(address + 4090, read, executable).valid, "unreadable entry is rejected");
+        originalRunPassProbe = nullptr;
     }
 
     void batchRoutingTests()
@@ -783,7 +869,7 @@ int main(int argc, char** argv)
             return 0;
         }
         qualificationTests();
-        batchRoutingTests(); passSubmissionTests(); cacheLifecycleTests(); vertexColorTests(); publicationTests(); drawEntryTests(); geometryTests(); shaderTests();
+        batchRoutingTests(); passSubmissionTests(); cacheLifecycleTests(); vertexColorTests(); publicationTests(); drawEntryTests(); runPassCompatibilityTests(); geometryTests(); shaderTests();
         std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {
