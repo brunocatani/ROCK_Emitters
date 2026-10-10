@@ -98,6 +98,7 @@ PixelOutput PSMain(PixelInput input) {
             color.rgb = (peak > 0.01 ? color.rgb / peak : red) * visibility.x;
             color.a = saturate(texel.a * visibility.z) * tint.a * (inside ? 1 : 0);
         } else if (visibility.y == 2) color = 0;
+        else color.rgb *= visibility.x;
 
         // Test the actual center artwork, not whether the circle around it is
         // empty. Only a real center mark lost to minification gets a larger dot.
@@ -113,9 +114,9 @@ PixelOutput PSMain(PixelInput input) {
             if (coverage > color.a) {
                 float3 centerRgb = sourceCenter.rgb * tint.rgb;
                 float centerPeak = max(centerRgb.r,max(centerRgb.g,centerRgb.b));
-                // A readable symbol only needs coverage recovery. Boosting
-                // its already bright center would wash pale colors to white.
-                float intensity = visibility.y == 0 && centerPeak > 0.01 ? centerPeak : visibility.x;
+                // Apply the same user brightness to recovered center coverage
+                // and full artwork, preserving hue instead of adding white.
+                float intensity = visibility.y == 0 && centerPeak > 0.01 ? centerPeak * visibility.x : visibility.x;
                 color = float4((centerPeak>0.01 ? centerRgb/centerPeak : red)*intensity,coverage);
             }
         }

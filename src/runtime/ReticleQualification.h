@@ -16,6 +16,10 @@ namespace rock_emitters::reticle_qualification
     // Names identify possible roles, never compatibility or a particular mod.
     enum class Role { Other, Reticle, Lens };
     [[nodiscard]] Role role(std::string_view node, std::string_view material, std::string_view texture={}) noexcept;
+    // Generic glow textures also occur on physical iron-sight markers. Only
+    // an angular-falloff marker beside optical glass is a reticle candidate.
+    [[nodiscard]] bool opticalGlowDot(std::string_view node, std::string_view texture,
+        bool angularFalloff, bool lensSibling) noexcept;
 
     struct Vertex { Vec3 position{}; float u{}, v{}; };
     struct Mesh

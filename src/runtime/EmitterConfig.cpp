@@ -30,7 +30,7 @@ namespace rock_emitters
             "bCorrectedReticles = true\n"
             "; Illuminate weak sight artwork and recover missing/tiny aim marks.\n"
             "bReticleVisibilityAssist = true\n"
-            "; Linear intensity of assisted symbols only, from 0.25 to 16.\n"
+            "; Brightness for all corrected artwork while assistance is enabled, from 0.25 to 16.\n"
             "fReticleBrightness = 2.0\n"
             "bDotEnabled = true\n"
             "bHitLightEnabled = true\n"

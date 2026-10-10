@@ -63,6 +63,13 @@ namespace rock_emitters::reticle_qualification
         return hint(texture);
     }
 
+    bool opticalGlowDot(std::string_view node, std::string_view texture,
+        bool angularFalloff, bool lensSibling) noexcept
+    {
+        texture=texture.substr(texture.find_last_of("/\\")+1);
+        return angularFalloff && lensSibling && contains(node,"tritiumdot") && contains(texture,"glowspot");
+    }
+
     const char* name(Result r) noexcept
     {
         switch(r) {

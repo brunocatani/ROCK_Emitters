@@ -361,7 +361,28 @@ namespace rock_emitters
             // NiTexture+10 is a BSFixedString, not a raw char pointer. Its
             // pool entry is interpreted by the same accessor used by the game.
             const auto filename=reinterpret_cast<const RE::NiTexture*>(texture)->GetName();
-            return qualification::role(node,materialName(shape),filename);
+            const auto textured=qualification::role(node,materialName(shape),filename);
+            if (textured!=qualification::Role::Other) return textured;
+            const auto property=reinterpret_cast<std::uintptr_t>(shape->GetRuntimeData().properties[1].get());
+            std::uint64_t flags{};
+            if (!read(property+0x30,flags) || !qualification::opticalGlowDot(node,filename,(flags&(1ull<<6))!=0,true)) return textured;
+            // Vanilla reflex dots have anonymous inline effect materials and
+            // GlowSpotLinear artwork. Their adjacent glass distinguishes them
+            // from ordinary tritium markers. Full aperture qualification still
+            // checks the actual geometry before any native draw is replaced.
+            if (const auto* parent=shape->parent) {
+                const auto& siblings=parent->GetRuntimeData().children;
+                if (siblings.capacity()<=kMaximumOpticChildren) {
+                    for(std::uint16_t i=0;i<siblings.capacity();++i) {
+                        auto* sibling=siblings[i].get();
+                        auto* geometry=sibling ? sibling->IsTriShape() : nullptr;
+                        if (geometry && !geometry->GetAppCulled() &&
+                            qualification::role(geometry->name.c_str() ? geometry->name.c_str() : "",materialName(geometry))==qualification::Role::Lens)
+                            return qualification::Role::Reticle;
+                    }
+                }
+            }
+            return textured;
         }
 
         RE::NiTransform compose(const RE::NiTransform& parent, const RE::NiTransform& local) noexcept

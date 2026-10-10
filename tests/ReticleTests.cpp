@@ -186,6 +186,11 @@ namespace
         namespace q=reticle_qualification;
         expect(q::role("TritiumDot002:0","","textures/Weapons/10mmPistol/10mmCircleReticle_d.dds")==q::Role::Reticle,"inline-material reticle is recognized by its source texture");
         expect(q::role("TritiumDot005:0","","textures/Effects/GlowSpotLinear.dds")==q::Role::Other,"decorative glow is not mistaken for the reticle");
+        expect(q::opticalGlowDot("TritiumDot019:0","textures/Effects/GlowSpotLinear.dds",true,true),"vanilla 10mm inline glow dot with falloff and adjacent glass is an optical candidate");
+        expect(q::opticalGlowDot("TritiumDot009:0","textures/Effects/GlowSpotLinear.dds",true,true),"vanilla combat shotgun uses the same optical contract");
+        expect(!q::opticalGlowDot("TritiumDot019:0","textures/Effects/GlowSpotLinear.dds",true,false),"isolated tritium marker is not a reflex sight");
+        expect(!q::opticalGlowDot("TritiumDot019:0","textures/Effects/GlowSpotLinear.dds",false,true),"ordinary illuminated marker beside glass remains native");
+        expect(!q::opticalGlowDot("FlashlightGlow","textures/Effects/GlowSpotLinear.dds",true,true),"shared glow texture does not turn a flashlight into a reticle");
         expect(q::role("ScopeFade:0","Materials/Scope/LensFadeEffect.bgem")==q::Role::Other,"fade mask is not the physical aperture");
         expect(q::role("CrossHairMesh", "Materials/NewWeapon/Unknown.bgem")==q::Role::Reticle,"unseen mod reticle role uses geometry semantics");
         expect(q::role("OpticWindow", "Materials/FutureRelease/LensBlue.bgem")==q::Role::Lens,"unseen lens material basename accepted");
@@ -612,6 +617,7 @@ namespace
         float angularScale = 0.016f;
         std::array<float,4> background{};
         std::array<unsigned,2> centerRed{};
+        std::array<std::array<unsigned,3>,2> centerRgb{};
         const auto render = [&](float rightEyeX, float sceneDepth, bool hit, float minimumDepth = 0.0f, float maximumDepth = 1.0f, float cutoff = 0, float uvOffset = 0) {
             Parameters parameters{};
             XMStoreFloat4x4(&parameters.model, XMMatrixIdentity());
@@ -645,10 +651,13 @@ namespace
             require(context->Map(readback.Get(), 0, D3D11_MAP_READ, 0, &pixels), "read rendered eyes");
             std::array<unsigned, 2> counts{};
             centerRed = {};
+            centerRgb = {};
             for (unsigned y = 0; y < 256; ++y) for (unsigned x = 0; x < 512; ++x) {
                 const auto* row = static_cast<const unsigned char*>(pixels.pData) + y * pixels.RowPitch;
                 if (row[x * 4] > row[x * 4 + 1]) ++counts[x / 256];
                 if (y == 128 && (x == 128 || x == 384)) centerRed[x/256] = row[x*4];
+                if (y == 128 && (x == 128 || x == 384))
+                    for(unsigned c=0;c<3;++c) centerRgb[x/256][c]=row[x*4+c];
             }
             context->Unmap(readback.Get(), 0);
             return counts;
@@ -775,10 +784,23 @@ namespace
         for(auto& pixel:blackRing) if(pixel) pixel=0xFF0000FF;
         upload(blackRing,64,64);
         expect(classify({1,1,1,1})==Visibility::Original,"bright colored ring preserves original artwork");
+        visibilitySettings.x=1;
         const auto nativeRing=render(0,1,true);
         visibilitySettings={};
-        expect(render(0,1,true)==nativeRing,"readable ring is unchanged with visibility assistance off");
+        expect(render(0,1,true)==nativeRing,"unit brightness preserves original readable ring output");
         expect(classify({0,0,0,1})==Visibility::Illuminate,"material tint change reclassifies the same texture");
+
+        upload(std::vector<std::uint32_t>(64*64,0xFFFFFFFF),64,64);
+        expect(classify({0.02f,0.4f,0.03f,1})==Visibility::Original,"readable green artwork keeps its original classification");
+        visibilitySettings.x=1;
+        render(0,1,true);
+        const auto originalGreen=centerRgb;
+        visibilitySettings.x=2;
+        render(0,1,true);
+        for(unsigned eye=0;eye<2;++eye) {
+            expect(centerRgb[eye][1]>originalGreen[eye][1]*1.8f,"brightness boosts original green artwork in each eye");
+            expect(centerRgb[eye][0]<centerRgb[eye][1]/8 && centerRgb[eye][2]<centerRgb[eye][1]/8,"brightness preserves green hue rather than adding white");
+        }
 
         upload(std::vector<std::uint32_t>(64*64,0x200000FF),64,64);
         expect(classify({1,1,1,1})==Visibility::Illuminate,"weak texture opacity selects coverage normalization");
