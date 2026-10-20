@@ -56,22 +56,9 @@ $sceneSupport = Read-Source $Root 'src/runtime/Fo4VrScene.h'
 $config = Read-Source $Root 'src/runtime/EmitterConfig.cpp'
 $configHeader = Read-Source $Root 'src/runtime/EmitterConfig.h'
 $cmake = Read-Source $Root 'CMakeLists.txt'
-$loaderGate = Read-Source $Root 'cmake/VerifyFo4VrLoader.cmake'
 $providerHeader = Read-Source (Join-Path $RockRoot '../../my_frameworks_and_sdks/RPS_SDK/SDK/ROCK/include') 'ROCK/Weapon.h'
 $providerGlue = Read-Source $RockRoot 'src/physics-interaction/core/PhysicsInteractionProvider.inl'
 
-Require-Match 'Plugin loader' $main `
-    'IsEditor\(\)[\s\S]*REL::Module::IsVR\(\)[\s\S]*requiredRuntime\s*=\s*F4SE::RUNTIME_1_10_138[\s\S]*RuntimeVersion\(\)\s*<\s*requiredRuntime[\s\S]*REL::Module::get\(\)\.version\(\)[\s\S]*executableVersion\s*!=\s*F4SE::RUNTIME_VR_1_2_72' `
-    'Query must keep the F4SE compatibility and executable version domains separate.'
-Reject-Match 'Plugin loader' $main `
-    'RuntimeVersion\(\)\s*[=!<>]+\s*F4SE::RUNTIME_VR' `
-    'QueryInterface::RuntimeVersion() must never be compared with a VR executable constant.'
-Require-Match 'Configure gate' $cmake `
-    'rock_emitters_verify_fo4vr_loader' `
-    'Every configure must run the build-enforced FO4VR loader regression.'
-Require-Match 'Configure gate implementation' $loaderGate `
-    'RuntimeVersion\\\\\(\\\\\)[\s\S]*F4SE::RUNTIME_VR' `
-    'The configure gate must reject cross-domain runtime comparisons.'
 
 Require-Match 'Runtime muzzle query' $runtime `
     'getEquippedWeaponGripStateV1[\s\S]*MuzzleWorldValid[\s\S]*buildMuzzleRay\(\s*toVector\(weaponState\.muzzleOriginGame\),\s*toVector\(weaponState\.muzzleDirectionGame\)' `

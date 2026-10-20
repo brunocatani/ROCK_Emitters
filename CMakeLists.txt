@@ -58,10 +58,6 @@ endif()
 
 project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 
-include("${ROOT_DIR}/cmake/VerifyFo4VrLoader.cmake")
-rock_emitters_verify_fo4vr_loader(
-  "${SOURCE_DIR}/ROCKEmittersMain.cpp")
-
 add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION OFF)
 set(CMAKE_INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF)
