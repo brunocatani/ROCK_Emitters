@@ -18,6 +18,32 @@ namespace rock_emitters::reticle_draw_hook
     };
     inline constexpr std::size_t displacedBytes = 6;
 
+    struct Entry
+    {
+        bool valid{};
+        std::uintptr_t detour{}; // existing hook to chain through, or 0 for the native prologue
+    };
+
+    // DynamicBottleLiquids' MinHook detour replaces the six-byte prologue with
+    // E9 rel32; byte 5 keeps its native value or a NOP, and the foreign
+    // trampoline resumes at +6. Chaining through that target keeps the foreign
+    // hook running, and our six-byte branch then replaces only bytes it already
+    // owns. The native tail from +6 proves nothing else was overwritten.
+    template<class Read, class Executable>
+    [[nodiscard]] Entry inspect(std::uintptr_t address, Read read, Executable executable) noexcept
+    {
+        std::array<std::uint8_t, entrySignature.size()> bytes{};
+        if (!read(address, bytes.data(), bytes.size()) || !executable(address)) return {};
+        if (bytes == entrySignature) return { true, 0 };
+        if (bytes[0] != 0xE9 || (bytes[5] != entrySignature[5] && bytes[5] != 0x90) ||
+            !std::equal(bytes.begin() + displacedBytes, bytes.end(), entrySignature.begin() + displacedBytes)) return {};
+        std::int32_t displacement{};
+        std::memcpy(&displacement, bytes.data() + 1, sizeof(displacement));
+        const auto target = address + 5 + displacement;
+        if ((target >= address && target < address + bytes.size()) || !executable(target)) return {};
+        return { true, target };
+    }
+
     // Cached-batch dispatch starts with one complete five-byte shadow-space
     // save. The native body resumes at push rbp; no relative operand moves.
     inline constexpr std::array<std::uint8_t, 18> batchEntrySignature{

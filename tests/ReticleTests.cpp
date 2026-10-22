@@ -479,6 +479,92 @@ namespace
         originalBatchProbe = nullptr;
     }
 
+    Probe foreignDrawOriginal{};
+    Probe chainedDrawOriginal{};
+    std::uint32_t foreignDrawProbe() { return foreignDrawOriginal() + 7; }
+    std::uint32_t chainedDrawProbe() { return chainedDrawOriginal() + 100; }
+
+    void drawEntryDetourTests()
+    {
+        struct ExecutableMemory
+        {
+            void* address = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            ~ExecutableMemory() { if (address) VirtualFree(address, 0, MEM_RELEASE); }
+        } memory;
+        expect(memory.address != nullptr, "allocate draw-entry detour fixture");
+        const auto address = reinterpret_cast<std::uintptr_t>(memory.address);
+        auto* code = static_cast<std::uint8_t*>(memory.address);
+        const auto read = [&](std::uintptr_t p, void* output, std::size_t size) noexcept {
+            if (p < address || size > 4096 || p - address > 4096 - size) return false;
+            std::memcpy(output, reinterpret_cast<const void*>(p), size);
+            return true;
+        };
+        const auto executable = [&](std::uintptr_t p) noexcept { return p >= address && p < address + 4096; };
+        const auto inspect = [&] { return reticle_draw_hook::inspect(address, read, executable); };
+        // The full native prologue and frame, then a sentinel return that
+        // unwinds the frame and all four pushes.
+        std::copy(reticle_draw_hook::entrySignature.begin(), reticle_draw_hook::entrySignature.end(), code);
+        const std::array<std::uint8_t, 18> body{ 0x48,0x81,0xC4,0x88,0x00,0x00,0x00, 0xB8,123,0,0,0, 0x41,0x5E,0x5F,0x5E,0x5D,0xC3 };
+        std::copy(body.begin(), body.end(), code + reticle_draw_hook::entrySignature.size());
+        FlushInstructionCache(GetCurrentProcess(), code, 4096);
+        const auto entry = reinterpret_cast<Probe>(code);
+        const auto native = inspect();
+        expect(native.valid && !native.detour, "unmodified draw entry remains supported");
+        expect(entry() == 123, "native draw-entry fixture balances its frame");
+
+        // MinHook: whole six-byte prologue relocated to a trampoline resuming
+        // at +6, entry patched with E9 to a relay that reaches the foreign hook.
+        std::copy_n(code, reticle_draw_hook::displacedBytes, code + 128);
+        code[134] = 0xFF; code[135] = 0x25;
+        const auto resume = address + reticle_draw_hook::displacedBytes;
+        std::memcpy(code + 140, &resume, sizeof(resume));
+        foreignDrawOriginal = reinterpret_cast<Probe>(code + 128);
+        code[256] = 0xFF; code[257] = 0x25;
+        const auto foreignHook = reinterpret_cast<std::uintptr_t>(&foreignDrawProbe);
+        std::memcpy(code + 262, &foreignHook, sizeof(foreignHook));
+        const auto setJump = [&](std::int32_t displacement) {
+            code[0] = 0xE9;
+            std::memcpy(code + 1, &displacement, sizeof(displacement));
+        };
+        setJump(251);
+        FlushInstructionCache(GetCurrentProcess(), code, 4096);
+        expect(entry() == 130, "foreign draw detour fixture runs its hook and trampoline");
+        const auto hooked = inspect();
+        expect(hooked.valid && hooked.detour == address + 256, "verified MinHook draw detour is accepted");
+        code[5] = 0x90;
+        expect(inspect().valid, "a NOP-padded displaced byte is accepted");
+        code[5] = reticle_draw_hook::entrySignature[5];
+
+        // Install exactly as the runtime does: original = foreign target, then a
+        // six-byte indirect branch over the bytes the detour already owns.
+        chainedDrawOriginal = reinterpret_cast<Probe>(hooked.detour);
+        code[0] = 0xFF; code[1] = 0x25;
+        const std::int32_t pointerDisplacement = 64 - 6;
+        std::memcpy(code + 2, &pointerDisplacement, sizeof(pointerDisplacement));
+        const auto replacement = reinterpret_cast<std::uintptr_t>(&chainedDrawProbe);
+        std::memcpy(code + 64, &replacement, sizeof(replacement));
+        FlushInstructionCache(GetCurrentProcess(), code, 4096);
+        expect(entry() == 230, "chained draw hook runs ours, then the foreign hook, then native");
+
+        std::copy_n(reticle_draw_hook::entrySignature.begin(), reticle_draw_hook::displacedBytes, code);
+        setJump(251);
+        code[6] ^= 1;
+        expect(!inspect().valid, "detour with a changed native tail is rejected");
+        code[6] ^= 1;
+        code[5] = 0xCC;
+        expect(!inspect().valid, "unexpected displaced byte is rejected");
+        code[5] = reticle_draw_hook::entrySignature[5];
+        setJump(0);
+        expect(!inspect().valid, "jump into the displaced prologue is rejected");
+        setJump(4091);
+        expect(!inspect().valid, "non-executable destination is rejected");
+        setJump(251);
+        code[0] = 0xE8;
+        expect(!inspect().valid, "a CALL is not mistaken for an entry detour");
+        foreignDrawOriginal = nullptr;
+        chainedDrawOriginal = nullptr;
+    }
+
     void geometryTests()
     {
         const Vec3 center{ 0, 10, 0 }, forward{ 0, 1, 0 }, right{ 1, 0, 0 };
@@ -891,7 +977,7 @@ int main(int argc, char** argv)
             return 0;
         }
         qualificationTests();
-        batchRoutingTests(); passSubmissionTests(); cacheLifecycleTests(); vertexColorTests(); publicationTests(); drawEntryTests(); runPassCompatibilityTests(); geometryTests(); shaderTests();
+        batchRoutingTests(); passSubmissionTests(); cacheLifecycleTests(); vertexColorTests(); publicationTests(); drawEntryTests(); drawEntryDetourTests(); runPassCompatibilityTests(); geometryTests(); shaderTests();
         std::cout << "Reticle batch routing, publication, draw-entry ABI, geometry and WARP rendering: " << checks << " checks passed.\n";
         return 0;
     } catch (const std::exception& error) {

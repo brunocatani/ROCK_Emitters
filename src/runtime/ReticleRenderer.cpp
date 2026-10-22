@@ -1324,9 +1324,17 @@ namespace rock_emitters
                 logger::error("Reticle vtable witnesses disagree: material=0x{:X}/0x{:X}, shader=0x{:X}/0x{:X}.",
                     s.effectMaterialVtable, materialWitness, s.effectShaderVtable, shaderWitness);
             }
-            // These two entries are overwritten by us; their prologues must
-            // remain exact. The RunPass callee below is never overwritten.
-            checkSignature(kDrawPass, reticle_draw_hook::entrySignature);
+            // These two entries are overwritten by us. The draw entry may carry
+            // one verified foreign detour, which we chain through; otherwise
+            // both prologues must remain exact. RunPass below is never overwritten.
+            const auto drawEntry = reticle_draw_hook::inspect(base + kDrawPass, readBytes, executable);
+            if (!drawEntry.valid) {
+                checkSignature(kDrawPass, reticle_draw_hook::entrySignature);
+                valid = false;
+            } else if (drawEntry.detour) {
+                logger::info("Reticle draw compatibility: chaining through existing E9 detour at Fallout4VR.exe+0x{:X} -> 0x{:X}; native tail verified.",
+                    kDrawPass, drawEntry.detour);
+            }
             checkSignature(kDrawBatches, reticle_draw_hook::batchEntrySignature);
             const auto runPassEntry = reticle_run_pass::inspect(base + kRunPass, readBytes, executable);
             if (!runPassEntry.valid) {
@@ -1372,11 +1380,15 @@ namespace rock_emitters
             s.firstPerson = reinterpret_cast<FirstPersonRoot>(base + kFirstPersonRoot);
             F4SE::AllocTrampoline(128);
             auto& trampoline = F4SE::GetTrampoline();
-            const auto thunk = reticle_draw_hook::originalThunk(base + kDrawPass + reticle_draw_hook::displacedBytes);
-            auto* originalCode = trampoline.allocate(thunk.size());
-            std::memcpy(originalCode, thunk.data(), thunk.size());
-            FlushInstructionCache(GetCurrentProcess(), originalCode, thunk.size());
-            s.original = reinterpret_cast<DrawPass>(originalCode);
+            if (drawEntry.detour) {
+                s.original = reinterpret_cast<DrawPass>(drawEntry.detour);
+            } else {
+                const auto thunk = reticle_draw_hook::originalThunk(base + kDrawPass + reticle_draw_hook::displacedBytes);
+                auto* originalCode = trampoline.allocate(thunk.size());
+                std::memcpy(originalCode, thunk.data(), thunk.size());
+                FlushInstructionCache(GetCurrentProcess(), originalCode, thunk.size());
+                s.original = reinterpret_cast<DrawPass>(originalCode);
+            }
             const auto batchThunk = reticle_draw_hook::batchOriginalThunk(base + kDrawBatches + reticle_draw_hook::batchDisplacedBytes);
             auto* originalBatchCode = trampoline.allocate(batchThunk.size());
             std::memcpy(originalBatchCode, batchThunk.data(), batchThunk.size());
