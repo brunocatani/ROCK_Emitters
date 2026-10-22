@@ -1,6 +1,7 @@
 #pragma once
 
 #include "runtime/RockConnection.h"
+#include "runtime/DebugDrawClient.h"
 #include "runtime/EmitterConfig.h"
 #include "runtime/LaserDotScene.h"
 #include "runtime/LaserHitLightScene.h"
@@ -28,22 +29,23 @@ namespace rock_emitters
         LaserRuntime& operator=(const LaserRuntime&) = delete;
 
         static void ROCK_CALL onRockFrame(
-            const rock::api::core::SnapshotV1* snapshot,
+            const rock::api::core::Snapshot* snapshot,
             void* userData) noexcept;
 
         void connectOnce();
         void processFrame(
-            const rock::api::core::SnapshotV1& snapshot);
+            const rock::api::core::Snapshot& snapshot);
         void resetWeaponState() noexcept;
         void hideHitEffects() noexcept;
         void resetHitEffects() noexcept;
         void clearOverlay() noexcept;
         void resetAccessories() noexcept;
-        bool updateAccessories(const rock::api::core::SnapshotV1&,
-            const rock::api::weapon::EquippedWeaponStateV1&,
-            const rock::api::weapon::EquippedWeaponGripStateV1&, const EmitterSettings&);
+        bool updateAccessories(const rock::api::core::Snapshot&,
+            const rock::api::weapon::WeaponState&,
+            const rock::api::weapon::Grip&, const EmitterSettings&);
 
         RockConnection _rock;
+        DebugDrawClient _debugDraw;
         EmitterConfig _config{};
         LaserDotScene _laserDot{};
         LaserHitLightScene _hitLight{};
@@ -66,6 +68,5 @@ namespace rock_emitters
         bool _overlayPublished{ false };
         std::uint64_t _lastSurfaceDiagnostic{};
         int _lastRaycastResult{ -1 };
-        int _lastOverlayResult{ -1 };
     };
 }

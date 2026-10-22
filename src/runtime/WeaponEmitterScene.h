@@ -9,9 +9,9 @@
 namespace rock_emitters {
     class WeaponEmitterScene final {
     public:
-        weapon_emitter::Capabilities update(std::uint64_t generation, std::span<const rock::api::weapon::WeaponEmitterV1> emitters);
+        weapon_emitter::Capabilities update(std::uint64_t generation, std::span<const rock::api::weapon::Emitter> emitters);
         void reset() noexcept;
-        bool flashlightWorld(const rock::api::weapon::EquippedWeaponGripStateV1&, RE::NiTransform&) const noexcept;
+        bool flashlightWorld(const rock::api::weapon::Grip&, RE::NiTransform&) const noexcept;
         // Render hooks borrow live geometry only for the duration of the draw.
         static bool suppressDraw(const RE::NiAVObject*) noexcept;
         static bool filtering() noexcept;

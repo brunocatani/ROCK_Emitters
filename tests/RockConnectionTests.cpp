@@ -1,5 +1,4 @@
 #include "runtime/RockConnection.h"
-#include <ROCK/WeaponV1_1.h>
 
 #include <array>
 #include <iostream>
@@ -8,12 +7,12 @@ namespace
 {
     using namespace rock::api;
 
-    core::ApiV1 coreApi{};
-    weapon::v1_1::Api weaponApi{};
-    collision::ApiV1 collisionApi{};
-    diagnostics::ApiV1 diagnosticsApi{};
+    core::Api coreApi{};
+    weapon::Api weaponApi{};
+    collision::Api collisionApi{};
+    input::Api inputApi{};
     InterfaceDescriptorV1 descriptor{};
-    std::array<std::uint32_t, 14> permissions{};
+    std::array<std::uint32_t, 16> permissions{};
     OwnerToken liveOwner{};
     unsigned registrations{};
     unsigned removals{};
@@ -22,11 +21,12 @@ namespace
     Status closeResult{ Status::Ok };
     bool shortWeaponTable{};
     bool supportsInput{};
-    input::v1_5::Api inputApi{};
-    core::FrameCallbackV1 frameCallback{};
+    core::FrameCallback frameCallback{};
     void* frameUserData{};
 
-    Status ROCK_CALL registerOwner(const core::RegistrationV1* request, core::OwnerV1* owner) noexcept
+    std::uint32_t& permission(InterfaceId family) { return permissions[static_cast<std::size_t>(family)]; }
+
+    Status ROCK_CALL registerOwner(const core::Registration* request, core::Owner* owner) noexcept
     {
         if (liveOwner || std::strcmp(request->modName, "ROCK Emitters") != 0) {
             return Status::OwnerConflict;
@@ -54,20 +54,20 @@ namespace
     Status ROCK_CALL bind(OwnerToken owner, InterfaceId family, std::uint32_t major,
         std::uint32_t requested) noexcept
     {
-        if (owner != liveOwner || major != 1) {
+        if (owner != liveOwner || major != 2) {
             return Status::OwnerNotRegistered;
         }
-        permissions[static_cast<std::size_t>(family)] = requested;
+        permission(family) = requested;
         return Status::Ok;
     }
 
-    Status ROCK_CALL registerCallback(OwnerToken owner, core::FrameCallbackV1 callback,
+    Status ROCK_CALL registerCallback(OwnerToken owner, core::FrameCallback callback,
         void* userData, std::uint64_t* token) noexcept
     {
         ++callbacks;
         *token = 0;
-        if (owner != liveOwner || permissions[1] != 5 || permissions[3] != 1 ||
-            permissions[6] != 1 || permissions[12] != 2) {
+        if (owner != liveOwner || permission(InterfaceId::Core) != 5 ||
+            permission(InterfaceId::Weapon) != 1 || permission(InterfaceId::Collision) != 1) {
             return Status::PermissionDenied;
         }
         if (callbackResult == Status::Ok) {
@@ -85,7 +85,8 @@ namespace
         *output = nullptr;
         descriptor = {};
         descriptor.interfaceId = family;
-        descriptor.major = 1;
+        descriptor.major = 2;
+        descriptor.requiredCoreMajor = core::kMajor;
         switch (family) {
         case InterfaceId::Core:
             descriptor.table = &coreApi;
@@ -93,7 +94,6 @@ namespace
             break;
         case InterfaceId::Weapon:
             descriptor.table = &weaponApi;
-            descriptor.minor = 1;
             descriptor.tableByteSize = shortWeaponTable ? 8 : sizeof(weaponApi);
             break;
         case InterfaceId::Collision:
@@ -101,11 +101,9 @@ namespace
             descriptor.tableByteSize = sizeof(collisionApi);
             break;
         case InterfaceId::Input:
-            if (!supportsInput) return Status::UnsupportedMinor;
-            descriptor.table=&inputApi;descriptor.minor=5;descriptor.tableByteSize=sizeof(inputApi);break;
-        case InterfaceId::Diagnostics:
-            descriptor.table = &diagnosticsApi;
-            descriptor.tableByteSize = sizeof(diagnosticsApi);
+            if (!supportsInput) return Status::UnsupportedMajor;
+            descriptor.table = &inputApi;
+            descriptor.tableByteSize = sizeof(inputApi);
             break;
         default:
             return Status::UnknownInterface;
@@ -117,7 +115,7 @@ namespace
         return Status::Ok;
     }
 
-    void ROCK_CALL onFrame(const core::SnapshotV1*, void* userData)
+    void ROCK_CALL onFrame(const core::Snapshot*, void* userData)
     {
         ++*static_cast<unsigned*>(userData);
     }
@@ -132,10 +130,10 @@ int main()
             ok = false;
         }
     };
-    coreApi.registerConsumerV1 = &registerOwner;
-    coreApi.unregisterConsumerV1 = &unregisterOwner;
+    coreApi.registerConsumer = &registerOwner;
+    coreApi.unregisterConsumer = &unregisterOwner;
     coreApi.bindInterface = &bind;
-    coreApi.registerFrameCallbackForOwnerV1 = &registerCallback;
+    coreApi.registerFrameCallback = &registerCallback;
 
     rock_emitters::RockConnection connection;
     unsigned frames{};
@@ -144,20 +142,19 @@ int main()
     expect(connection.connect(&query, &onFrame, &frames) == Status::Ok,
         "Startup must register without waiting for a provider frame or readiness.");
     expect(connection.owner() == liveOwner && connection.callbackToken() == 123 &&
-        connection.weapon() == &weaponApi.v1 && connection.collision() == &collisionApi &&
-        connection.diagnostics() == &diagnosticsApi,
-        "Current Weapon 1.1 must supply the retained V1 prefix and all required tables.");
-    expect(callbacks == 1 && permissions[1] == 5 && permissions[3] == 1 &&
-        permissions[6] == 1 && permissions[12] == 2,
-        "Only Core read/callbacks, Weapon/Collision read and Diagnostics write are required.");
+        connection.weapon() == &weaponApi && connection.collision() == &collisionApi,
+        "Weapon and Collision major 2 must supply the required tables.");
+    expect(callbacks == 1 && permission(InterfaceId::Core) == 5 &&
+        permission(InterfaceId::Weapon) == 1 && permission(InterfaceId::Collision) == 1,
+        "Only Core read/callbacks and Weapon/Collision read are required.");
     expect(connection.connect(&query, &onFrame, &frames) == Status::Ok &&
         registrations == 1 && callbacks == 1,
         "Later F4SE lifecycle messages must not register duplicate callbacks.");
-    core::SnapshotV1 snapshot{};
+    core::Snapshot snapshot{};
     if (frameCallback) frameCallback(&snapshot, frameUserData);
     expect(frames == 1, "The registered callback must receive its original userdata.");
     expect(connection.close() == Status::Ok && !liveOwner && !frameCallback &&
-        !connection.weapon() && !connection.collision() && !connection.diagnostics() &&
+        !connection.weapon() && !connection.collision() &&
         connection.callbackToken() == 0,
         "Successful teardown must remove the callback and clear all borrowed tables.");
 
@@ -194,13 +191,14 @@ int main()
     const auto removedBeforeClose = removals;
     expect(connection.close() == Status::Ok && removals == removedBeforeClose,
         "Closing a disconnected consumer must be harmless.");
-    supportsInput=true;
-    expect(connection.connect(&query,&onFrame,&frames)==Status::Ok && connection.input()==&inputApi && permissions[9]==3,
-        "Automatic emitter control negotiates Input 1.5 and both read/write permissions independently.");
-    expect(connection.close()==Status::Ok && !connection.input(),"Input table is cleared with its owner.");
-    supportsInput=false;
-    expect(connection.connect(&query,&onFrame,&frames)==Status::Ok && !connection.input(),
-        "An older Input provider must not disable existing reticle/muzzle services.");
-    expect(connection.close()==Status::Ok,"Legacy-provider session closes normally.");
+    supportsInput = true;
+    expect(connection.connect(&query, &onFrame, &frames) == Status::Ok && connection.input() == &inputApi &&
+        permission(InterfaceId::Input) == 3,
+        "Automatic emitter control binds Input with both read and write permissions.");
+    expect(connection.close() == Status::Ok && !connection.input(), "Input table is cleared with its owner.");
+    supportsInput = false;
+    expect(connection.connect(&query, &onFrame, &frames) == Status::Ok && !connection.input(),
+        "A missing Input table must not disable reticle and muzzle services.");
+    expect(connection.close() == Status::Ok, "A session without Input closes normally.");
     return ok ? 0 : 1;
 }

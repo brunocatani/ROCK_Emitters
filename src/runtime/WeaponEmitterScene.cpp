@@ -87,7 +87,7 @@ void WeaponEmitterScene::discover(RE::NiNode* root) {
         logger::info("Weapon emitters discovered generation={} laser={} flashlight={} suppressedShapes={} nativeLights={} visited={} truncated={}",
             _generation,_caps.laser,_caps.flashlight,_effectCount,_lightCount,visited,size!=0 || slots>=4096);
 }
-weapon_emitter::Capabilities WeaponEmitterScene::update(std::uint64_t generation, std::span<const rock::api::weapon::WeaponEmitterV1> emitters) {
+weapon_emitter::Capabilities WeaponEmitterScene::update(std::uint64_t generation, std::span<const rock::api::weapon::Emitter> emitters) {
     auto* skeleton=ReticleRenderer::firstPersonRoot();
     const auto now=GetTickCount64();
     if(_generation!=generation || !_root || !descendant(_root.get(),skeleton)) {
@@ -97,8 +97,8 @@ weapon_emitter::Capabilities WeaponEmitterScene::update(std::uint64_t generation
     if(!_lastScan || now-_lastScan>=500) {discover(_root.get());_lastScan=now;}
     auto result=_caps;
     for(const auto& emitter:emitters) if(emitter.weaponGenerationKey==generation) {
-        result.laser=result.laser || emitter.kind==rock::api::weapon::WeaponEmitterKindV1::Laser;
-        result.flashlight=result.flashlight || emitter.kind==rock::api::weapon::WeaponEmitterKindV1::Flashlight;
+        result.laser=result.laser || emitter.kind==rock::api::weapon::EmitterKind::Laser;
+        result.flashlight=result.flashlight || emitter.kind==rock::api::weapon::EmitterKind::Flashlight;
     }
     for(std::size_t i=0;i<_lightCount;++i) {
         auto& item=_lights[i];float value{};
@@ -116,7 +116,7 @@ weapon_emitter::Capabilities WeaponEmitterScene::update(std::uint64_t generation
     f.updated=now;f.revision.fetch_add(1,std::memory_order_release);
     return result;
 }
-bool WeaponEmitterScene::flashlightWorld(const rock::api::weapon::EquippedWeaponGripStateV1& grip, RE::NiTransform& world) const noexcept {
+bool WeaponEmitterScene::flashlightWorld(const rock::api::weapon::Grip& grip, RE::NiTransform& world) const noexcept {
     if(!_root)return false;
     RE::NiPoint3 forward{grip.muzzleDirectionGame.x,grip.muzzleDirectionGame.y,grip.muzzleDirectionGame.z};
     const auto length=forward.Length();if(!std::isfinite(length)||length<1e-5f)return false;forward/=length;

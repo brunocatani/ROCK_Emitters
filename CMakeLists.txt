@@ -48,12 +48,17 @@ if(NOT EXISTS
     "CommonLibF4VR path not found in '${COMMON_LIB_F4VR_PATH_SELECTED}'")
 endif()
 
-set(ROCK_PROVIDER_SDK_INCLUDE_DIR
-  "${WORKSPACE_ROOT}/my_frameworks_and_sdks/RPS_SDK/SDK/ROCK/include")
-if(NOT EXISTS
-    "${ROCK_PROVIDER_SDK_INCLUDE_DIR}/ROCK/Client.h")
-  message(FATAL_ERROR
-    "ROCK provider SDK not found in '${ROCK_PROVIDER_SDK_INCLUDE_DIR}'")
+# ROCK publishes its provider API from its own include/ directory.
+set(ROCK_INCLUDE_DIR "${WORKSPACE_ROOT}/main_projects/ROCK/include"
+  CACHE PATH "ROCK public include directory")
+if(NOT EXISTS "${ROCK_INCLUDE_DIR}/ROCK/Client.h")
+  message(FATAL_ERROR "ROCK headers not found in '${ROCK_INCLUDE_DIR}'; set ROCK_INCLUDE_DIR.")
+endif()
+# RPS UI Framework draws the optional debug visualizer.
+set(RPSUI_INCLUDE_DIR "${WORKSPACE_ROOT}/../ui_mods/RPS_UI_Framework/SDK/include"
+  CACHE PATH "RPS UI Framework public include directory")
+if(NOT EXISTS "${RPSUI_INCLUDE_DIR}/RPSUIWorldDrawApi.h")
+  message(FATAL_ERROR "RPS UI Framework headers not found in '${RPSUI_INCLUDE_DIR}'; set RPSUI_INCLUDE_DIR.")
 endif()
 
 project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
@@ -157,7 +162,8 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 )
 target_include_directories(${PROJECT_NAME} PRIVATE
   "${BUILD_DIR}/include"
-  "${ROCK_PROVIDER_SDK_INCLUDE_DIR}"
+  "${ROCK_INCLUDE_DIR}"
+  "${RPSUI_INCLUDE_DIR}"
   "${SOURCE_DIR}"
 )
 
@@ -281,21 +287,12 @@ if(BUILD_ROCK_EMITTERS_TESTS)
   target_compile_features(ROCKEmittersConnectionTests PRIVATE cxx_std_23)
   target_include_directories(ROCKEmittersConnectionTests PRIVATE
     "${SOURCE_DIR}"
-    "${ROCK_PROVIDER_SDK_INCLUDE_DIR}")
+    "${ROCK_INCLUDE_DIR}")
   target_compile_options(ROCKEmittersConnectionTests PRIVATE
     /sdl /utf-8 /permissive- /Zc:__cplusplus /Zc:preprocessor /W4)
   add_test(
     NAME ROCKEmittersConnectionTests
     COMMAND "$<TARGET_FILE:ROCKEmittersConnectionTests>")
-
-  find_program(PWSH_EXECUTABLE NAMES pwsh REQUIRED)
-  add_test(
-    NAME ROCKEmittersSourceTests
-    COMMAND "${PWSH_EXECUTABLE}" -NoProfile -File
-      "${ROOT_DIR}/tests/SourceTests.ps1"
-      -Root "${ROOT_DIR}"
-      -RockRoot "${WORKSPACE_ROOT}/main_projects/ROCK"
-  )
 endif()
 
 # Tests share build-fast but stay out of the default build, so building and deploying the

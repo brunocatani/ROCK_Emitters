@@ -2,9 +2,8 @@
 
 #include <ROCK/Client.h>
 #include <ROCK/Collision.h>
-#include <ROCK/Diagnostics.h>
+#include <ROCK/Input.h>
 #include <ROCK/Weapon.h>
-#include <ROCK/InputV1_5.h>
 
 namespace rock_emitters
 {
@@ -16,7 +15,7 @@ namespace rock_emitters
     public:
         [[nodiscard]] rock::api::Status connect(
             rock::api::QueryInterfaceV1 query,
-            rock::api::core::FrameCallbackV1 callback,
+            rock::api::core::FrameCallback callback,
             void* userData) noexcept
         {
             using namespace rock::api;
@@ -35,33 +34,28 @@ namespace rock_emitters
             auto status = _client.connect(query, "ROCK Emitters");
             if (status == Status::Ok) {
                 status = _client.acquire(
-                    static_cast<std::uint32_t>(core::PermissionV1::Read) |
-                        static_cast<std::uint32_t>(core::PermissionV1::Callbacks),
+                    static_cast<std::uint32_t>(core::Permission::Read) |
+                        static_cast<std::uint32_t>(core::Permission::Callbacks),
                     _core);
             }
             if (status == Status::Ok) {
                 status = _client.acquire(
-                    static_cast<std::uint32_t>(weapon::PermissionV1::Read),
+                    static_cast<std::uint32_t>(weapon::Permission::Read),
                     _weapon);
             }
             if (status == Status::Ok) {
                 status = _client.acquire(
-                    static_cast<std::uint32_t>(collision::PermissionV1::Read),
+                    static_cast<std::uint32_t>(collision::Permission::Read),
                     _collision);
             }
             if (status == Status::Ok) {
-                status = _client.acquire(
-                    static_cast<std::uint32_t>(diagnostics::PermissionV1::Write),
-                    _diagnostics);
-            }
-            if (status == Status::Ok) {
-                // Sight correction continues on older providers. Automatic
-                // accessory control opts into Input 1.5 only when available.
+                // Sight correction and the laser dot continue without Input;
+                // only automatic accessory control needs the support trigger.
                 const auto inputStatus = _client.acquire(input::kSupportedPermissions, _input);
                 if (inputStatus != Status::Ok) _input=nullptr;
             }
             if (status == Status::Ok) {
-                status = _core->registerFrameCallbackForOwnerV1(
+                status = _core->registerFrameCallback(
                     _client.owner(), callback, userData, &_callbackToken);
             }
             if (status != Status::Ok) {
@@ -84,25 +78,22 @@ namespace rock_emitters
             _weapon = nullptr;
             _input = nullptr;
             _collision = nullptr;
-            _diagnostics = nullptr;
             _callbackToken = 0;
             return rock::api::Status::Ok;
         }
 
-        [[nodiscard]] const rock::api::input::v1_5::Api* input() const noexcept { return _input; }
+        [[nodiscard]] const rock::api::input::Api* input() const noexcept { return _input; }
         [[nodiscard]] rock::api::OwnerToken owner() const noexcept { return _client.owner(); }
         [[nodiscard]] std::uint64_t callbackToken() const noexcept { return _callbackToken; }
-        [[nodiscard]] const rock::api::weapon::ApiV1* weapon() const noexcept { return _weapon; }
-        [[nodiscard]] const rock::api::collision::ApiV1* collision() const noexcept { return _collision; }
-        [[nodiscard]] const rock::api::diagnostics::ApiV1* diagnostics() const noexcept { return _diagnostics; }
+        [[nodiscard]] const rock::api::weapon::Api* weapon() const noexcept { return _weapon; }
+        [[nodiscard]] const rock::api::collision::Api* collision() const noexcept { return _collision; }
 
     private:
         rock::api::Client _client;
-        const rock::api::core::ApiV1* _core{};
-        const rock::api::weapon::ApiV1* _weapon{};
-        const rock::api::input::v1_5::Api* _input{};
-        const rock::api::collision::ApiV1* _collision{};
-        const rock::api::diagnostics::ApiV1* _diagnostics{};
+        const rock::api::core::Api* _core{};
+        const rock::api::weapon::Api* _weapon{};
+        const rock::api::input::Api* _input{};
+        const rock::api::collision::Api* _collision{};
         std::uint64_t _callbackToken{};
     };
 }

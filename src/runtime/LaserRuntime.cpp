@@ -34,9 +34,13 @@ namespace rock_emitters
         constexpr std::uint32_t
             kDiagnosticHitLightVisible = 1u << 10;
 
+        // The primary weapon. ROCK publishes grip, muzzle and emitters for
+        // this slot only.
+        constexpr std::uint32_t kWeaponSlot = 0;
+
         [[nodiscard]] bool hasGripStateFlag(
             const std::uint32_t flags,
-            const rock::api::weapon::EquippedWeaponGripStateFlagV1 flag) noexcept
+            const rock::api::weapon::GripFlag flag) noexcept
         {
             return (flags & static_cast<std::uint32_t>(flag)) != 0;
         }
@@ -55,7 +59,7 @@ namespace rock_emitters
         }
 
         void appendLine(
-            std::array<rock::api::diagnostics::DebugOverlayLineV1, kMaxDebugLines>&
+            std::array<rpsui::sdk::WorldLineV1, kMaxDebugLines>&
                 lines,
             std::uint32_t& lineCount,
             const Vec3& start,
@@ -68,12 +72,12 @@ namespace rock_emitters
                 return;
             }
             auto& line = lines[lineCount++];
-            line.startGame[0] = start.x;
-            line.startGame[1] = start.y;
-            line.startGame[2] = start.z;
-            line.endGame[0] = end.x;
-            line.endGame[1] = end.y;
-            line.endGame[2] = end.z;
+            line.start[0] = start.x;
+            line.start[1] = start.y;
+            line.start[2] = start.z;
+            line.end[0] = end.x;
+            line.end[1] = end.y;
+            line.end[2] = end.z;
             std::copy(
                 color.begin(),
                 color.end(),
@@ -141,16 +145,17 @@ namespace rock_emitters
         }
         _lastConnectResult = result;
         logger::info(
-            "Connected to ROCK V1: owner={}, callback={}; the native "
+            "Connected to ROCK: owner={}, callback={}, input={}; the native "
             "surface dot, shadowed hit light, and optional debug "
             "visualizer share one exact-origin muzzle ray per enabled "
             "frame.",
             _rock.owner(),
-            _rock.callbackToken());
+            _rock.callbackToken(),
+            _rock.input() != nullptr);
     }
 
     void ROCK_CALL LaserRuntime::onRockFrame(
-        const rock::api::core::SnapshotV1* snapshot,
+        const rock::api::core::Snapshot* snapshot,
         void* userData) noexcept
     {
         if (!snapshot || !userData) {
@@ -177,7 +182,6 @@ namespace rock_emitters
         _weaponGenerationKey = 0;
         _weaponDiagnosticMask = 0;
         _lastRaycastResult = -1;
-        _lastOverlayResult = -1;
     }
 
     void LaserRuntime::hideHitEffects() noexcept
@@ -197,11 +201,7 @@ namespace rock_emitters
         if (!_overlayPublished) {
             return;
         }
-        const auto* api = _rock.diagnostics();
-        const auto ownerToken = _rock.owner();
-        if (api && ownerToken != 0 && api->clearDebugOverlayV1) {
-            (void)api->clearDebugOverlayV1(ownerToken);
-        }
+        _debugDraw.clear();
         _overlayPublished = false;
     }
 
@@ -213,9 +213,9 @@ namespace rock_emitters
         _accessoryForm=0;_accessoryTransition=0;
     }
 
-    bool LaserRuntime::updateAccessories(const rock::api::core::SnapshotV1& snapshot,
-        const rock::api::weapon::EquippedWeaponStateV1& equipped,
-        const rock::api::weapon::EquippedWeaponGripStateV1& grip, const EmitterSettings& settings)
+    bool LaserRuntime::updateAccessories(const rock::api::core::Snapshot& snapshot,
+        const rock::api::weapon::WeaponState& equipped,
+        const rock::api::weapon::Grip& grip, const EmitterSettings& settings)
     {
         using namespace rock::api;
         using weapon_emitter::Mode;
@@ -225,28 +225,29 @@ namespace rock_emitters
         const auto* input=_rock.input();
         if (!input) {
             resetAccessories();
-            if (!_inputUnavailableLogged) {logger::warn("Automatic weapon emitters unavailable: ROCK Input 1.5 is required; native attachments retained.");_inputUnavailableLogged=true;}
+            if (!_inputUnavailableLogged) {logger::warn("Automatic weapon emitters unavailable: ROCK Input is required; native attachments retained.");_inputUnavailableLogged=true;}
             return false;
         }
         if (_accessoryForm!=equipped.weaponFormId || _accessoryTransition!=equipped.transitionSequence) {
             resetAccessories();_accessoryForm=equipped.weaponFormId;_accessoryTransition=equipped.transitionSequence;
         }
-        std::array<weapon::WeaponEmitterV1,weapon::kMaxEmitters> emitters{};std::uint32_t copied{};
-        const auto emitterStatus=_rock.weapon()->copyWeaponEmittersV1(_rock.owner(),emitters.data(),static_cast<std::uint32_t>(emitters.size()),&copied);
+        std::array<weapon::Emitter,weapon::kMaxEmitters> emitters{};std::uint32_t copied{};
+        const auto emitterStatus=_rock.weapon()->copyEmitters(_rock.owner(),kWeaponSlot,emitters.data(),static_cast<std::uint32_t>(emitters.size()),&copied);
         if (emitterStatus!=Status::Ok) copied=0;
         auto caps=_weaponEmitters.update(equipped.weaponGenerationKey,{emitters.data(),(std::min)(std::size_t(copied),emitters.size())});
         caps.laser=caps.laser && settings.laserEnabled;
         caps.flashlight=caps.flashlight && settings.flashlightEnabled;
         if ((_emitterMode==Mode::Laser && !caps.laser) || (_emitterMode==Mode::Flashlight && !caps.flashlight))_emitterMode=Mode::Off;
-        const bool supporting=hasGripStateFlag(grip.flags,weapon::EquippedWeaponGripStateFlagV1::TwoHandGripActive);
-        const auto hand=hasGripStateFlag(grip.flags,weapon::EquippedWeaponGripStateFlagV1::FiringHandLeft)?Hand::Right:Hand::Left;
+        // The weapon's support grip hand owns the accessory trigger.
+        const auto hand=equipped.supportHand;
+        const bool supporting=hand!=Hand::None;
         if (supporting && (caps.laser || caps.flashlight)) {
-            input::v1_5::SupportTriggerRequest request;
+            input::SupportTriggerRequest request;
+            request.weaponSlot=kWeaponSlot;
             request.weaponFormId=equipped.weaponFormId;request.weaponGenerationKey=equipped.weaponGenerationKey;request.hand=hand;
-            const auto& base=input->v1_4.v1_3.v1_2.v1_1.v1;
-            auto status=base.getSample(_rock.owner(),&request.sample);
+            auto status=input->getSample(_rock.owner(),&request.sample);
             if(status==Status::Ok)status=input->setSupportTrigger(_rock.owner(),&request);
-            input::v1_5::SupportTriggerState state;
+            input::SupportTriggerState state;
             if(status==Status::Ok)status=input->getSupportTrigger(_rock.owner(),&state);
             const bool acquired=status==Status::Ok && state.active && state.owner==_rock.owner() && state.hand==hand;
             if(acquired) {
@@ -262,7 +263,7 @@ namespace rock_emitters
                 _triggerClaimed=false;
             }
             if(_triggerResult!=static_cast<int>(status)) {
-                logger::info("Weapon emitter trigger claim result={} support={} frame={}",static_cast<int>(status),hand==Hand::Left?"left":"right",snapshot.frameIndex);
+                logger::info("Weapon emitter trigger claim result={} support={} frame={}",static_cast<int>(status),hand==Hand::Left?"left":"right",snapshot.sample.frameIndex);
                 _triggerResult=static_cast<int>(status);
             }
         } else if(_triggerClaimed) {
@@ -276,24 +277,23 @@ namespace rock_emitters
     }
 
     void LaserRuntime::processFrame(
-        const rock::api::core::SnapshotV1& snapshot)
+        const rock::api::core::Snapshot& snapshot)
     {
         auto reticleFrame = ReticleRenderer::beginFrame();
         ReticleRenderer::report();
-        const auto* api = _rock.diagnostics();
         const auto ownerToken = _rock.owner();
-        if (!api || ownerToken == 0) {
+        if (ownerToken == 0) {
             return;
         }
 
-        rock::api::weapon::EquippedWeaponStateV1 equipped{};
+        rock::api::weapon::WeaponState equipped{};
         const bool identityAvailable =
-            _rock.weapon()->getEquippedWeaponStateV1(ownerToken, &equipped) ==
+            _rock.weapon()->getWeaponState(ownerToken, kWeaponSlot, &equipped) ==
                 rock::api::Status::Ok &&
-            equipped.frameIndex == snapshot.frameIndex &&
-            equipped.worldGeneration == snapshot.worldGeneration &&
-            equipped.skeletonGeneration == snapshot.skeletonGeneration &&
-            equipped.providerGeneration == snapshot.providerGeneration;
+            equipped.sample.frameIndex == snapshot.sample.frameIndex &&
+            equipped.sample.worldGeneration == snapshot.sample.worldGeneration &&
+            equipped.sample.skeletonGeneration == snapshot.sample.skeletonGeneration &&
+            equipped.sample.providerGeneration == snapshot.sample.providerGeneration;
         const auto weaponGenerationKey = identityAvailable ? equipped.weaponGenerationKey : 0;
 
         if (_sessionResetRequested.exchange(
@@ -306,12 +306,12 @@ namespace rock_emitters
             resetWeaponState();
         }
 
-        if (_worldGeneration != snapshot.worldGeneration) {
+        if (_worldGeneration != snapshot.sample.worldGeneration) {
             clearOverlay();
             resetHitEffects();
             resetAccessories();
             resetWeaponState();
-            _worldGeneration = snapshot.worldGeneration;
+            _worldGeneration = snapshot.sample.worldGeneration;
         }
 
         const auto settings = _config.snapshot();
@@ -324,7 +324,7 @@ namespace rock_emitters
             snapshot.menuBlocking != 0 ||
             snapshot.configBlocking != 0 ||
             weaponGenerationKey == 0 ||
-            (equipped.flags & static_cast<std::uint32_t>(rock::api::weapon::EquippedWeaponStateFlagV1::WeaponDrawn))==0) {
+            (equipped.flags & static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::WeaponDrawn))==0) {
             clearOverlay();
             hideHitEffects();
             if ((snapshot.menuBlocking || snapshot.configBlocking) && settings.enabled &&
@@ -368,10 +368,11 @@ namespace rock_emitters
                 return true;
             };
 
-        rock::api::weapon::EquippedWeaponGripStateV1 weaponState{};
+        rock::api::weapon::Grip weaponState{};
         const bool weaponStateQuerySucceeded =
-            _rock.weapon()->getEquippedWeaponGripStateV1(
+            _rock.weapon()->getGrip(
                 ownerToken,
+                kWeaponSlot,
                 &weaponState) == rock::api::Status::Ok;
         if (!weaponStateQuerySucceeded) {
             if (logDiagnosticOnce(kDiagnosticGripQueryFailed)) {
@@ -387,7 +388,7 @@ namespace rock_emitters
         }
         if (!hasGripStateFlag(
                 weaponState.flags,
-                rock::api::weapon::EquippedWeaponGripStateFlagV1::Valid)) {
+                rock::api::weapon::GripFlag::Valid)) {
             if (logDiagnosticOnce(kDiagnosticGripInvalid)) {
                 logger::warn(
                     "Laser trace stage=grip-invalid flags=0x{:08X} "
@@ -403,8 +404,7 @@ namespace rock_emitters
         }
         if (!hasGripStateFlag(
                 weaponState.flags,
-                rock::api::weapon::EquippedWeaponGripStateFlagV1::
-                    MuzzleWorldValid)) {
+                rock::api::weapon::GripFlag::MuzzleWorldValid)) {
             if (logDiagnosticOnce(
                     kDiagnosticMuzzleUnavailable)) {
                 logger::warn(
@@ -468,7 +468,7 @@ namespace rock_emitters
             return;
         }
 
-        rock::api::collision::WorldRaycastRequestV1 request{};
+        rock::api::collision::WorldRaycastRequest request{};
         request.startGame = {
             ray.visualOrigin.x,
             ray.visualOrigin.y,
@@ -480,12 +480,12 @@ namespace rock_emitters
             ray.direction.z,
         };
         request.maxDistanceGame = ray.maximumDistanceGame;
-        request.worldGeneration = snapshot.worldGeneration;
-        request.skeletonGeneration = snapshot.skeletonGeneration;
-        request.providerGeneration = snapshot.providerGeneration;
+        request.worldGeneration = snapshot.sample.worldGeneration;
+        request.skeletonGeneration = snapshot.sample.skeletonGeneration;
+        request.providerGeneration = snapshot.sample.providerGeneration;
 
-        rock::api::collision::WorldRaycastResultV1 raycast{};
-        const auto raycastResult = _rock.collision()->queryWorldRaycastV1(
+        rock::api::collision::WorldRaycastResult raycast{};
+        const auto raycastResult = _rock.collision()->queryWorldRaycast(
             ownerToken,
             &request,
             &raycast);
@@ -514,7 +514,7 @@ namespace rock_emitters
         }
         const auto normalFlag =
             static_cast<std::uint32_t>(
-                rock::api::collision::WorldRaycastResultFlagV1::NormalValid);
+                rock::api::collision::WorldRaycastResultFlag::NormalValid);
         const bool normalValid =
             (raycast.flags & normalFlag) != 0;
         const bool hitEffectEnabled =
@@ -683,7 +683,7 @@ namespace rock_emitters
         }
 
         std::array<
-            rock::api::diagnostics::DebugOverlayLineV1,
+            rpsui::sdk::WorldLineV1,
             kMaxDebugLines>
             lines{};
         std::uint32_t lineCount = 0;
@@ -777,28 +777,11 @@ namespace rock_emitters
             }
         }
 
-        rock::api::diagnostics::DebugOverlayPublicationV1 publication{};
+        rpsui::sdk::WorldDrawPublicationV1 publication{};
         publication.lineCount = lineCount;
         publication.lines = lines.data();
-        publication.worldGeneration = snapshot.worldGeneration;
-        publication.skeletonGeneration =
-            snapshot.skeletonGeneration;
-        publication.providerGeneration =
-            snapshot.providerGeneration;
         publication.leaseFrames = kOverlayLeaseFrames;
-        const auto overlayResult = api->publishDebugOverlayV1(
-            ownerToken,
-            &publication);
-        const int overlayResultValue =
-            static_cast<int>(overlayResult);
-        if (overlayResult != rock::api::Status::Ok &&
-            _lastOverlayResult != overlayResultValue) {
-            logger::warn(
-                "Debug overlay publication failed (result {}).",
-                overlayResultValue);
-        }
-        _lastOverlayResult = overlayResultValue;
-        if (overlayResult != rock::api::Status::Ok) {
+        if (!_debugDraw.submit(publication)) {
             clearOverlay();
             return;
         }
