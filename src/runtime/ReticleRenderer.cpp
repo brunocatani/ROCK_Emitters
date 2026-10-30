@@ -578,17 +578,24 @@ namespace rock_emitters
 
         constexpr std::uint8_t kNoSlot = 0xFF;
 
-        // The weapon slot whose attachment is an ancestor of node, read while
-        // the selection walk holds the live tree.
-        std::uint8_t owningSlot(const RE::NiAVObject* node, const std::array<RE::NiNode*,2>& slotRoots) noexcept
+        // The weapon slot of a sight: the skeleton's native equipment
+        // attachment above it. Index 0 hangs under "Weapon" and index 1 under
+        // "WeaponLeft", whichever hand holds it. Weapon models can carry their
+        // own "Weapon" bone, so the outermost match is the attachment. Read
+        // while the selection walk holds the live tree.
+        std::uint8_t owningSlot(const RE::NiAVObject* node) noexcept
         {
-            for (unsigned depth=0;node && depth<64;++depth,node=node->parent)
-                for (std::uint8_t slot=0;slot<slotRoots.size();++slot)
-                    if (slotRoots[slot] && node==slotRoots[slot]) return slot;
-            return kNoSlot;
+            std::uint8_t slot=kNoSlot;
+            for (unsigned depth=0;node && depth<64;++depth,node=node->parent) {
+                if (!node->IsNode()) continue;
+                const auto name=nodeName(node);
+                if (name=="Weapon") slot=0;
+                else if (name=="WeaponLeft") slot=1;
+            }
+            return slot;
         }
 
-        std::array<std::uintptr_t,kMaximumReticles> selectReticles(RE::NiNode* root, const std::array<RE::NiNode*,2>& slotRoots,
+        std::array<std::uintptr_t,kMaximumReticles> selectReticles(RE::NiNode* root,
             std::array<std::uint8_t,kMaximumReticles>& slots, SelectionInfo& info) noexcept
         {
             std::array<RE::NiAVObject*,512> pending{};
@@ -605,7 +612,7 @@ namespace rock_emitters
                         ++info.namedReticles;
                         std::uintptr_t material{};
                         if (effectMaterial(shape,material)) {
-                            slots[found]=owningSlot(shape,slotRoots);
+                            slots[found]=owningSlot(shape);
                             selected[found++]=reinterpret_cast<std::uintptr_t>(shape);
                             if (found==selected.size()) break;
                         }
@@ -1453,9 +1460,9 @@ namespace rock_emitters
         const auto now=GetTickCount64();
         if (identityChanged || now>=s.nextSelectionRefresh) {
             SelectionInfo info{};
-            const std::array<RE::NiNode*,2> slotRoots{ WeaponEmitterScene::slotRoot(root,0), WeaponEmitterScene::slotRoot(root,1) };
             std::array<std::uint8_t,kMaximumReticles> slots{};
-            const auto selected=root ? selectReticles(root,slotRoots,slots,info) : std::array<std::uintptr_t,kMaximumReticles>{};
+            slots.fill(kNoSlot);
+            const auto selected=root ? selectReticles(root,slots,info) : std::array<std::uintptr_t,kMaximumReticles>{};
             const bool changed=selected!=s.selectedReticles || slots!=s.selectedSlots;
             s.selectedReticles=selected;
             s.selectedSlots=slots;
