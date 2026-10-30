@@ -130,8 +130,11 @@ namespace rock_emitters
 
         struct Sample
         {
+            // The drawn sight's aim, copied from aims[reticleIndex] once the
+            // render pass identifies which candidate it is.
             reticle_policy::Target target{};
             std::uint64_t generation{};
+            std::array<ReticleAim,kMaximumReticles> aims{};
             std::uint64_t epoch{};
             std::uint64_t milliseconds{};
             std::uintptr_t skeletonWitness{}; // comparison only; never dereferenced
@@ -277,9 +280,11 @@ namespace rock_emitters
             bool installed{};
             Stage lastReported{ Stage::Idle };
             std::uint64_t lastReportTime{};
-            std::uint64_t selectedGeneration{}; // animation owner only
+            std::array<std::uint64_t,2> selectedGenerations{}; // animation owner only
             std::uintptr_t selectedSkeleton{};
             std::array<std::uintptr_t,kMaximumReticles> selectedReticles{};
+            // The weapon slot whose attachment holds each selected sight.
+            std::array<std::uint8_t,kMaximumReticles> selectedSlots{};
             std::uint64_t nextSelectionRefresh{};
             SelectionInfo lastSelectionInfo{};
         };
@@ -571,10 +576,24 @@ namespace rock_emitters
             return false;
         }
 
-        std::array<std::uintptr_t,kMaximumReticles> selectReticles(RE::NiNode* root, SelectionInfo& info) noexcept
+        constexpr std::uint8_t kNoSlot = 0xFF;
+
+        // The weapon slot whose attachment is an ancestor of node, read while
+        // the selection walk holds the live tree.
+        std::uint8_t owningSlot(const RE::NiAVObject* node, const std::array<RE::NiNode*,2>& slotRoots) noexcept
+        {
+            for (unsigned depth=0;node && depth<64;++depth,node=node->parent)
+                for (std::uint8_t slot=0;slot<slotRoots.size();++slot)
+                    if (slotRoots[slot] && node==slotRoots[slot]) return slot;
+            return kNoSlot;
+        }
+
+        std::array<std::uintptr_t,kMaximumReticles> selectReticles(RE::NiNode* root, const std::array<RE::NiNode*,2>& slotRoots,
+            std::array<std::uint8_t,kMaximumReticles>& slots, SelectionInfo& info) noexcept
         {
             std::array<RE::NiAVObject*,512> pending{};
             std::array<std::uintptr_t,kMaximumReticles> selected{};
+            slots.fill(kNoSlot);
             std::size_t count=1,visited=0,found=0;pending[0]=root;
             while(count && visited++<pending.size()) {
                 auto* node=pending[--count];if (!node) continue;
@@ -586,6 +605,7 @@ namespace rock_emitters
                         ++info.namedReticles;
                         std::uintptr_t material{};
                         if (effectMaterial(shape,material)) {
+                            slots[found]=owningSlot(shape,slotRoots);
                             selected[found++]=reinterpret_cast<std::uintptr_t>(shape);
                             if (found==selected.size()) break;
                         }
@@ -1096,7 +1116,8 @@ namespace rock_emitters
                 if (lock.owns_lock()) sample = s.sample;
                 else if (!WeaponEmitterScene::filtering()) {s.originalBatches(batch,alphaState,context);return;}
             }
-            const bool reticlesCurrent=sample.candidates[0] && sample.epoch == s.epoch.load(std::memory_order_acquire) &&
+            const bool reticlesCurrent=std::any_of(sample.candidates.begin(),sample.candidates.end(),[](auto value){return value!=0;}) &&
+                sample.epoch == s.epoch.load(std::memory_order_acquire) &&
                 GetTickCount64()-sample.milliseconds<=100;
             if (!reticlesCurrent) sample.candidates={};
             if (!reticlesCurrent && !WeaponEmitterScene::filtering()) {
@@ -1150,11 +1171,12 @@ namespace rock_emitters
                             const auto candidate = std::find(sample.candidates.begin(), sample.candidates.end(),
                                 reinterpret_cast<std::uintptr_t>(passes[i]->geometry));
                             const auto index = std::size_t(candidate-sample.candidates.begin());
+                            const auto generation = index < kMaximumReticles ? sample.aims[index].generation : 0;
                             if (index < kMaximumReticles && s.rejectedTechniqueGeneration[index].exchange(
-                                    sample.generation,std::memory_order_relaxed) != sample.generation) {
+                                    generation,std::memory_order_relaxed) != generation) {
                                 auto* geometry = static_cast<RE::BSGeometry*>(passes[i]->geometry);
                                 logger::info("Reticle native technique rejected generation={} technique=0x{:X} recoveryTechnique=0x{:X} reticle='{}' material='{}'. Correction-only setup attempted; pending/unsupported correction retains the original packet.",
-                                    sample.generation, passes[i]->technique, reticle_pass::texturedTechnique,
+                                    generation, passes[i]->technique, reticle_pass::texturedTechnique,
                                     nodeName(geometry), materialName(geometry));
                             }
                         }
@@ -1218,7 +1240,11 @@ namespace rock_emitters
                             sample=s.sample;
                             const auto match=std::find(sample.candidates.begin(),sample.candidates.end(),reinterpret_cast<std::uintptr_t>(geometry));
                             if (match==sample.candidates.end()) copied=false;
-                            else {sample.reticleWitness=*match;sample.reticleIndex=std::size_t(match-sample.candidates.begin());}
+                            else {
+                                sample.reticleWitness=*match;sample.reticleIndex=std::size_t(match-sample.candidates.begin());
+                                const auto& aim=sample.aims[sample.reticleIndex];
+                                sample.generation=aim.generation;sample.target=aim.target;sample.boreDirection=aim.boreDirection;
+                            }
                         }
                     }
                     if (!copied) {
@@ -1414,8 +1440,7 @@ namespace rock_emitters
         return ReticleFramePublication{ state().epoch };
     }
 
-    void ReticleRenderer::publish(ReticleFramePublication& frame,
-        std::uint64_t generation, const reticle_policy::Target& target, const reticle_policy::Vec3& boreDirection,
+    void ReticleRenderer::publish(ReticleFramePublication& frame, const ReticleAims& aims,
         bool visibilityAssist, float brightness, bool stereoDiagnostics) noexcept
     {
         auto& s = state();
@@ -1423,30 +1448,53 @@ namespace rock_emitters
         auto* player = RE::PlayerCharacter::GetSingleton();
         auto* root = player ? s.firstPerson(player, true) : nullptr;
         const auto skeletonWitness = reinterpret_cast<std::uintptr_t>(root);
-        const bool identityChanged=s.selectedGeneration != generation || s.selectedSkeleton != skeletonWitness;
+        const std::array<std::uint64_t,2> generations{ aims[0].generation, aims[1].generation };
+        const bool identityChanged=s.selectedGenerations != generations || s.selectedSkeleton != skeletonWitness;
         const auto now=GetTickCount64();
         if (identityChanged || now>=s.nextSelectionRefresh) {
             SelectionInfo info{};
-            const auto selected=root ? selectReticles(root,info) : std::array<std::uintptr_t,kMaximumReticles>{};
-            const bool changed=selected!=s.selectedReticles;
+            const std::array<RE::NiNode*,2> slotRoots{ WeaponEmitterScene::slotRoot(root,0), WeaponEmitterScene::slotRoot(root,1) };
+            std::array<std::uint8_t,kMaximumReticles> slots{};
+            const auto selected=root ? selectReticles(root,slotRoots,slots,info) : std::array<std::uintptr_t,kMaximumReticles>{};
+            const bool changed=selected!=s.selectedReticles || slots!=s.selectedSlots;
             s.selectedReticles=selected;
-            s.selectedGeneration = generation;
+            s.selectedSlots=slots;
+            s.selectedGenerations = generations;
             s.selectedSkeleton = skeletonWitness;
             s.nextSelectionRefresh=now+500;
             if (identityChanged || changed || info!=s.lastSelectionInfo) {
-                logger::info("Corrected reticle selection generation={} candidates={} root='{}' visited={} shapes={} namedReticles={} truncated={}.",
-                    generation,std::count_if(selected.begin(),selected.end(),[](auto value){return value!=0;}),
-                    nodeName(root),info.visited,info.shapes,info.namedReticles,info.truncated);
+                const auto inSlot=[&](std::uint8_t slot){ std::size_t n{};
+                    for (std::size_t i=0;i<kMaximumReticles;++i) n+=selected[i] && slots[i]==slot;
+                    return n; };
+                logger::info("Corrected reticle selection generations={}/{} candidates={} slot0={} slot1={} root='{}' visited={} shapes={} namedReticles={} truncated={}.",
+                    generations[0],generations[1],std::count_if(selected.begin(),selected.end(),[](auto value){return value!=0;}),
+                    inSlot(0),inSlot(1),nodeName(root),info.visited,info.shapes,info.namedReticles,info.truncated);
                 if (identityChanged || changed)
                     s.stage.store(selected[0] ? Stage::AwaitingPass : Stage::NoSample, std::memory_order_relaxed);
             }
             s.lastSelectionInfo=info;
         }
+        // A sight takes its own weapon's aim; one in an unaimed slot stays native.
+        std::array<std::uintptr_t,kMaximumReticles> candidates{};
+        std::array<ReticleAim,kMaximumReticles> candidateAims{};
+        for (std::size_t i=0;i<kMaximumReticles;++i) {
+            const auto slot=s.selectedSlots[i];
+            if (!s.selectedReticles[i] || slot>=aims.size() || !aims[slot].generation || !aims[slot].aimed) continue;
+            candidates[i]=s.selectedReticles[i];
+            candidateAims[i]=aims[slot];
+        }
         std::unique_lock lock(s.sampleMutex, std::try_to_lock);
-        if (!lock.owns_lock() || !root || !s.selectedReticles[0] || !frame.current()) return;
-        s.sample = { target, generation, frame.epoch(),
-            GetTickCount64(), skeletonWitness, 0, s.selectedReticles, 0, boreDirection, visibilityAssist, brightness, stereoDiagnostics };
-        for (std::size_t i=0;i<kMaximumReticles;++i) s.renderWitness[i].store(s.selectedReticles[i],std::memory_order_relaxed);
+        if (!lock.owns_lock()) return;
+        if (!root || !frame.current() ||
+            std::none_of(candidates.begin(),candidates.end(),[](auto value){return value!=0;})) {
+            // No aimed sight: retire the previous weapons' witnesses now.
+            s.sample.candidates={};
+            for (auto& witness:s.renderWitness) witness.store(0,std::memory_order_relaxed);
+            return;
+        }
+        s.sample = { {}, 0, candidateAims, frame.epoch(),
+            GetTickCount64(), skeletonWitness, 0, candidates, 0, {}, visibilityAssist, brightness, stereoDiagnostics };
+        for (std::size_t i=0;i<kMaximumReticles;++i) s.renderWitness[i].store(candidates[i],std::memory_order_relaxed);
         (void)frame.accept();
     }
 
@@ -1462,8 +1510,8 @@ namespace rock_emitters
         const auto stage = s.stage.load(std::memory_order_relaxed);
         const auto now = GetTickCount64();
         if ((stage != s.lastReported || s.selectedReticles[0]) && now - s.lastReportTime >= 5000) {
-            logger::info("Corrected reticle stage={} generation={} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={} packetReroutes={} techniqueRecoveries={} geometryReloads={} poseRefits={} lastRejectedShader=0x{:X}.",
-                stageName(stage), s.selectedGeneration, s.hookThreads.load(std::memory_order_relaxed),
+            logger::info("Corrected reticle stage={} generations={}/{} hookThreads={} reticlePasses={} selectedPasses={} effectPasses={} draws={} packetReroutes={} techniqueRecoveries={} geometryReloads={} poseRefits={} lastRejectedShader=0x{:X}.",
+                stageName(stage), s.selectedGenerations[0], s.selectedGenerations[1], s.hookThreads.load(std::memory_order_relaxed),
                 s.reticlePasses.load(std::memory_order_relaxed), s.selectedPasses.load(std::memory_order_relaxed),
                 s.effectPasses.load(std::memory_order_relaxed), s.draws.load(std::memory_order_relaxed),
                 s.packetReroutes.load(std::memory_order_relaxed), s.techniqueRecoveries.load(std::memory_order_relaxed),

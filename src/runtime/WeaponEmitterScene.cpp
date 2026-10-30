@@ -9,32 +9,36 @@
 namespace rock_emitters {
 namespace {
     using namespace weapon_emitter;
-    // Single writer: ROCK callback. Render threads only read atomic witnesses.
+    // Single writer per slot: ROCK callback. Render threads only read atomic witnesses.
     struct Filter {
         std::atomic_uint64_t revision{}, updated{};
         std::atomic_uintptr_t root{};
         std::array<std::atomic_uintptr_t,64> shapes{};
         std::atomic_size_t count{};
     };
-    Filter& filter() { static Filter value;return value; }
+    std::array<Filter,rock::api::kMaxWeaponSlots>& filters() { static std::array<Filter,rock::api::kMaxWeaponSlots> value;return value; }
     std::string_view name(const RE::NiAVObject* node) { return node && node->name.c_str() ? node->name.c_str() : ""; }
     bool descendant(const RE::NiAVObject* node, const RE::NiAVObject* root) noexcept {
         for (unsigned i=0;node && i<64;++i,node=node->parent) if(node==root)return true;
         return false;
     }
-    RE::NiNode* weaponRoot(RE::NiNode* skeleton) {
-        if (!skeleton)return nullptr;
+    bool slotFiltering(const Filter& f) noexcept {
+        return f.count.load(std::memory_order_acquire)!=0 && GetTickCount64()-f.updated.load(std::memory_order_acquire)<100;
+    }
+}
+RE::NiNode* WeaponEmitterScene::slotRoot(RE::NiNode* skeleton, std::uint32_t slot) noexcept {
+        if (!skeleton || slot>=rock::api::kMaxWeaponSlots)return nullptr;
+        const std::string_view attachment=slot==0 ? "Weapon" : "WeaponLeft";
         std::array<RE::NiAVObject*,512> pending{};std::size_t size=1,visited=0,slots=0;pending[0]=skeleton;
         while(size && visited++<pending.size()) {
             auto* node=pending[--size];if(!node)continue;
-            if (name(node)=="Weapon" && node->IsNode() && !node->GetAppCulled()) return node->IsNode();
+            if (name(node)==attachment && node->IsNode() && !node->GetAppCulled()) return node->IsNode();
             if (auto* branch=node->IsNode()) {
                 const auto& children=branch->GetRuntimeData().children;
                 for(std::uint16_t i=0;i<children.capacity() && size<pending.size() && slots++<4096;++i) if(children[i]) pending[size++]=children[i].get();
             }
         }
         return nullptr;
-    }
 }
 void WeaponEmitterScene::restoreLights() noexcept {
     for(std::size_t i=0;i<_lightCount;++i) {
@@ -46,7 +50,7 @@ void WeaponEmitterScene::restoreLights() noexcept {
     _lightCount=0;
 }
 void WeaponEmitterScene::reset() noexcept {
-    auto& f=filter();f.revision.fetch_add(1,std::memory_order_acq_rel);f.count=0;f.root=0;f.updated=0;f.revision.fetch_add(1,std::memory_order_release);
+    auto& f=filters()[_slot];f.revision.fetch_add(1,std::memory_order_acq_rel);f.count=0;f.root=0;f.updated=0;f.revision.fetch_add(1,std::memory_order_release);
     restoreLights();_effects={};_effectCount=0;_lightAnchor.reset();_root.reset();_caps={};_generation=0;_lastScan=0;
 }
 void WeaponEmitterScene::discover(RE::NiNode* root) {
@@ -84,14 +88,14 @@ void WeaponEmitterScene::discover(RE::NiNode* root) {
         }
     }
     if(!_lastScan || previousCaps.laser!=_caps.laser || previousCaps.flashlight!=_caps.flashlight || previousEffects!=_effectCount || previousLights!=_lightCount)
-        logger::info("Weapon emitters discovered generation={} laser={} flashlight={} suppressedShapes={} nativeLights={} visited={} truncated={}",
-            _generation,_caps.laser,_caps.flashlight,_effectCount,_lightCount,visited,size!=0 || slots>=4096);
+        logger::info("Weapon emitters discovered slot={} generation={} laser={} flashlight={} suppressedShapes={} nativeLights={} visited={} truncated={}",
+            _slot,_generation,_caps.laser,_caps.flashlight,_effectCount,_lightCount,visited,size!=0 || slots>=4096);
 }
 weapon_emitter::Capabilities WeaponEmitterScene::update(std::uint64_t generation, std::span<const rock::api::weapon::Emitter> emitters) {
     auto* skeleton=ReticleRenderer::firstPersonRoot();
     const auto now=GetTickCount64();
     if(_generation!=generation || !_root || !descendant(_root.get(),skeleton)) {
-        reset();_generation=generation;_root.reset(weaponRoot(skeleton));
+        reset();_generation=generation;_root.reset(slotRoot(skeleton,_slot));
     }
     if(!_root) return {};
     if(!_lastScan || now-_lastScan>=500) {discover(_root.get());_lastScan=now;}
@@ -107,7 +111,7 @@ weapon_emitter::Capabilities WeaponEmitterScene::update(std::uint64_t generation
             (void)LaserHitLightScene::writeNativeDimmer(item.node.get(),0.0f);
         }
     }
-    auto& f=filter();f.revision.fetch_add(1,std::memory_order_acq_rel);
+    auto& f=filters()[_slot];f.revision.fetch_add(1,std::memory_order_acq_rel);
     f.root=reinterpret_cast<std::uintptr_t>(_root.get());f.count=_effectCount;
     std::array<std::uintptr_t,64> addresses{};
     for(std::size_t i=0;i<_effectCount;++i)addresses[i]=reinterpret_cast<std::uintptr_t>(_effects[i].get());
@@ -131,15 +135,22 @@ bool WeaponEmitterScene::flashlightWorld(const rock::api::weapon::Grip& grip, RE
         RE::NiPoint3{grip.muzzleOriginGame.x,grip.muzzleOriginGame.y,grip.muzzleOriginGame.z};
     return fo4vr_scene::finiteTransform(world);
 }
-bool WeaponEmitterScene::filtering() noexcept {const auto& f=filter();return f.count.load(std::memory_order_acquire)!=0 && GetTickCount64()-f.updated.load(std::memory_order_acquire)<100;}
+bool WeaponEmitterScene::filtering() noexcept {
+    for(const auto& f:filters()) if(slotFiltering(f))return true;
+    return false;
+}
 bool WeaponEmitterScene::suppressDraw(const RE::NiAVObject* shape) noexcept {
-    auto& f=filter();const auto revision=f.revision.load(std::memory_order_acquire);
-    if((revision&1) || !shape || !filtering())return false;
-    bool match=false;const auto count=(std::min)(f.count.load(),f.shapes.size());
-    std::size_t lo=0,hi=count;const auto key=reinterpret_cast<std::uintptr_t>(shape);
-    while(lo<hi){const auto middle=lo+(hi-lo)/2;const auto value=f.shapes[middle].load();if(value<key)lo=middle+1;else hi=middle;}
-    match=lo<count && f.shapes[lo].load()==key;
-    const auto root=f.root.load();
-    return match && root && descendant(shape,reinterpret_cast<const RE::NiAVObject*>(root)) && revision==f.revision.load(std::memory_order_acquire);
+    if(!shape)return false;
+    for(auto& f:filters()) {
+        const auto revision=f.revision.load(std::memory_order_acquire);
+        if((revision&1) || !slotFiltering(f))continue;
+        const auto count=(std::min)(f.count.load(),f.shapes.size());
+        std::size_t lo=0,hi=count;const auto key=reinterpret_cast<std::uintptr_t>(shape);
+        while(lo<hi){const auto middle=lo+(hi-lo)/2;const auto value=f.shapes[middle].load();if(value<key)lo=middle+1;else hi=middle;}
+        const bool match=lo<count && f.shapes[lo].load()==key;
+        const auto root=f.root.load();
+        if(match && root && descendant(shape,reinterpret_cast<const RE::NiAVObject*>(root)) && revision==f.revision.load(std::memory_order_acquire))return true;
+    }
+    return false;
 }
 }
