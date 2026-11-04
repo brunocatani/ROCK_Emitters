@@ -25,7 +25,7 @@ namespace rock_emitters
         void requestSessionReset() noexcept;
 
     private:
-        using DebugLines = std::array<rpsui::sdk::WorldLineV1, 5>;
+        using DebugLines = std::array<rpsui::api::world_draw::Line, 5>;
 
         // Every equipped weapon (ROCK weapon slot) has its own muzzle ray for
         // its sight's aim. Lasers, flashlights and their trigger serve slot 0:

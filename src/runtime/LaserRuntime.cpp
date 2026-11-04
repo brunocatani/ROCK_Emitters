@@ -55,7 +55,7 @@ namespace rock_emitters
 
         template <std::size_t N>
         void appendLine(
-            std::array<rpsui::sdk::WorldLineV1, N>& lines,
+            std::array<rpsui::api::world_draw::Line, N>& lines,
             std::uint32_t& lineCount,
             const Vec3& start,
             const Vec3& end,
@@ -339,7 +339,7 @@ namespace rock_emitters
             clearOverlay();
             return;
         }
-        rpsui::sdk::WorldDrawPublicationV1 publication{};
+        rpsui::api::world_draw::Publication publication{};
         publication.lineCount = lineCount;
         publication.lines = lines.data();
         publication.leaseFrames = kOverlayLeaseFrames;
