@@ -33,7 +33,14 @@ namespace rock_emitters
         struct WeaponSlot
         {
             std::uint32_t slot{};
-            std::uint64_t weaponGenerationKey{};
+            // One session spans the time a form stays drawn in this slot. Sights,
+            // lasers and flashlights need the weapon, not its colliders, so nothing
+            // here keys on ROCK's collider generation: it is 0 for the first second
+            // and its later change would drop a sight already qualified. A model
+            // swapped within a session is caught by the reticle's own resource
+            // comparison and the emitter scene's rescans.
+            std::uint64_t sessionKey{};
+            std::uint32_t formId{};
             std::uint32_t weaponDiagnosticMask{};
             int lastRaycastResult{ -1 };
         };
@@ -58,7 +65,7 @@ namespace rock_emitters
         void resetHitEffects() noexcept;
         void clearOverlay() noexcept;
         void resetAccessories() noexcept;
-        bool updateAccessories(const rock::api::core::Snapshot&,
+        bool updateAccessories(const rock::api::core::Snapshot&, std::uint64_t sessionKey,
             const rock::api::weapon::WeaponState&,
             const rock::api::weapon::Grip&, const EmitterSettings&);
 
@@ -66,6 +73,7 @@ namespace rock_emitters
         DebugDrawClient _debugDraw;
         EmitterConfig _config{};
         std::array<WeaponSlot, rock::api::kMaxWeaponSlots> _slots{ WeaponSlot{ 0 }, WeaponSlot{ 1 } };
+        std::uint64_t _lastWeaponSession{};
         LaserDotScene _laserDot{};
         LaserHitLightScene _hitLight{};
         LaserHitLightScene _weaponLight{};

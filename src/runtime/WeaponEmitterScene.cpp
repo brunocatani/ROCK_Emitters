@@ -96,7 +96,9 @@ weapon_emitter::Capabilities WeaponEmitterScene::update(std::uint64_t generation
     if(!_root) return {};
     if(!_lastScan || now-_lastScan>=500) {discover(_root.get());_lastScan=now;}
     auto result=_caps;
-    for(const auto& emitter:emitters) if(emitter.weaponGenerationKey==generation) {
+    // copyEmitters describes the slot's current weapon this frame; its key
+    // changes when the colliders arrive, which is no change of weapon.
+    for(const auto& emitter:emitters) {
         result.laser=result.laser || emitter.kind==rock::api::weapon::EmitterKind::Laser;
         result.flashlight=result.flashlight || emitter.kind==rock::api::weapon::EmitterKind::Flashlight;
     }

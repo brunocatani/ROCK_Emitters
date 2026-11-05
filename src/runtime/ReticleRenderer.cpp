@@ -693,33 +693,37 @@ namespace rock_emitters
                 return false;
             };
             s.stage.store(Stage::Qualifying,std::memory_order_relaxed);
+            // Every mesh is copied in this one pass, so a sight's activation
+            // costs the GPU's readback latency rather than a frame per mesh.
             if (cache.nextCopy<optic.count) {
-                const auto i=cache.nextCopy++;
-                auto& copy=cache.copies[i];const auto& id=optic.identities[i];
-                s.bindShape(reinterpret_cast<void*>(s.renderer),optic.shapes[i]->GetRuntimeData().rendererData,0,0);
-                ComPtr<ID3D11Buffer> vb,ib;UINT offset{},indexOffset{};DXGI_FORMAT format{};
-                context->IAGetVertexBuffers(0,1,vb.GetAddressOf(),&copy.stride,&offset);
-                context->IAGetIndexBuffer(ib.GetAddressOf(),&format,&indexOffset);
-                // Always return engine and actual D3D binding to the original
-                // reticle before falling back to its native draw.
-                s.bindShape(reinterpret_cast<void*>(s.renderer),optic.shapes[0]->GetRuntimeData().rendererData,0,0);
-                copy.fullPrecision=(id.descriptor & (std::uint64_t(RE::BSGraphics::Vertex::VF_FULLPREC)<<44))!=0;
-                copy.uvOffset=UINT((id.descriptor>>6)&0x3C);
-                if (!vb || !ib || !copy.stride) return reject("buffers-not-ready",true);
-                const auto& descriptor=optic.shapes[i]->GetRuntimeData().vertexDesc;
-                copy.hasColor=i==0 && (id.flags&(1ull<<37))!=0;
-                if (copy.hasColor) {
-                    copy.colorOffset=descriptor.GetAttributeOffset(RE::BSGraphics::Vertex::VA_COLOR);
-                    if (!descriptor.HasFlag(RE::BSGraphics::Vertex::VF_COLORS) ||
-                        copy.colorOffset<copy.uvOffset+4 || copy.colorOffset+4>copy.stride)
-                        return reject("invalid-reticle-color-layout");
+                while (cache.nextCopy<optic.count) {
+                    const auto i=cache.nextCopy++;
+                    auto& copy=cache.copies[i];const auto& id=optic.identities[i];
+                    s.bindShape(reinterpret_cast<void*>(s.renderer),optic.shapes[i]->GetRuntimeData().rendererData,0,0);
+                    ComPtr<ID3D11Buffer> vb,ib;UINT offset{},indexOffset{};DXGI_FORMAT format{};
+                    context->IAGetVertexBuffers(0,1,vb.GetAddressOf(),&copy.stride,&offset);
+                    context->IAGetIndexBuffer(ib.GetAddressOf(),&format,&indexOffset);
+                    // Always return engine and actual D3D binding to the original
+                    // reticle before falling back to its native draw.
+                    s.bindShape(reinterpret_cast<void*>(s.renderer),optic.shapes[0]->GetRuntimeData().rendererData,0,0);
+                    copy.fullPrecision=(id.descriptor & (std::uint64_t(RE::BSGraphics::Vertex::VF_FULLPREC)<<44))!=0;
+                    copy.uvOffset=UINT((id.descriptor>>6)&0x3C);
+                    if (!vb || !ib || !copy.stride) return reject("buffers-not-ready",true);
+                    const auto& descriptor=optic.shapes[i]->GetRuntimeData().vertexDesc;
+                    copy.hasColor=i==0 && (id.flags&(1ull<<37))!=0;
+                    if (copy.hasColor) {
+                        copy.colorOffset=descriptor.GetAttributeOffset(RE::BSGraphics::Vertex::VA_COLOR);
+                        if (!descriptor.HasFlag(RE::BSGraphics::Vertex::VF_COLORS) ||
+                            copy.colorOffset<copy.uvOffset+4 || copy.colorOffset+4>copy.stride)
+                            return reject("invalid-reticle-color-layout");
+                    }
+                    if (format!=DXGI_FORMAT_R16_UINT || copy.stride!=((id.descriptor&15)*4) ||
+                        copy.stride<(copy.fullPrecision?16u:8u) || (i==0 && (copy.uvOffset<(copy.fullPrecision?16u:8u) || copy.uvOffset+4>copy.stride)) ||
+                        copy.stride*id.vertices>ReticleMeshReadback::maximumBytes) return reject("unsupported-buffer-layout");
+                    if (!copy.vertices.begin(device,context,vb.Get(),offset,copy.stride*id.vertices) ||
+                        !copy.indices.begin(device,context,ib.Get(),indexOffset,id.triangles*6)) return reject("buffer-copy-unavailable",true);
+                    copy.localVertices.resize(id.vertices);copy.decoded.resize(id.vertices);copy.triangles.resize(id.triangles*3);
                 }
-                if (format!=DXGI_FORMAT_R16_UINT || copy.stride!=((id.descriptor&15)*4) ||
-                    copy.stride<(copy.fullPrecision?16u:8u) || (i==0 && (copy.uvOffset<(copy.fullPrecision?16u:8u) || copy.uvOffset+4>copy.stride)) ||
-                    copy.stride*id.vertices>ReticleMeshReadback::maximumBytes) return reject("unsupported-buffer-layout");
-                if (!copy.vertices.begin(device,context,vb.Get(),offset,copy.stride*id.vertices) ||
-                    !copy.indices.begin(device,context,ib.Get(),indexOffset,id.triangles*6)) return reject("buffer-copy-unavailable",true);
-                copy.localVertices.resize(id.vertices);copy.decoded.resize(id.vertices);copy.triangles.resize(id.triangles*3);
                 return false;
             }
             using Poll=ReticleMeshReadback::Poll;

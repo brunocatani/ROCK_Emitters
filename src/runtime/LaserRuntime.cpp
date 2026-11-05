@@ -22,7 +22,7 @@ namespace rock_emitters
         constexpr std::uint32_t kDiagnosticGripQueryFailed = 1u << 0;
         constexpr std::uint32_t kDiagnosticGripInvalid = 1u << 1;
         constexpr std::uint32_t kDiagnosticMuzzleUnavailable = 1u << 2;
-        constexpr std::uint32_t kDiagnosticGenerationMismatch = 1u << 3;
+        constexpr std::uint32_t kDiagnosticWeaponMismatch = 1u << 3;
         constexpr std::uint32_t kDiagnosticRayInvalid = 1u << 4;
         constexpr std::uint32_t kDiagnosticRaycastMiss = 1u << 5;
         constexpr std::uint32_t kDiagnosticHitPoseInvalid = 1u << 6;
@@ -173,7 +173,8 @@ namespace rock_emitters
 
     void LaserRuntime::resetWeaponState(WeaponSlot& weapon) noexcept
     {
-        weapon.weaponGenerationKey = 0;
+        weapon.sessionKey = 0;
+        weapon.formId = 0;
         weapon.weaponDiagnosticMask = 0;
         weapon.lastRaycastResult = -1;
     }
@@ -207,7 +208,7 @@ namespace rock_emitters
         _accessoryForm=0;_accessoryTransition=0;
     }
 
-    bool LaserRuntime::updateAccessories(const rock::api::core::Snapshot& snapshot,
+    bool LaserRuntime::updateAccessories(const rock::api::core::Snapshot& snapshot, const std::uint64_t sessionKey,
         const rock::api::weapon::WeaponState& equipped,
         const rock::api::weapon::Grip& grip, const EmitterSettings& settings)
     {
@@ -228,7 +229,7 @@ namespace rock_emitters
         std::array<weapon::Emitter,weapon::kMaxEmitters> emitters{};std::uint32_t copied{};
         const auto emitterStatus=_rock.weapon()->copyEmitters(_rock.owner(),0u,emitters.data(),static_cast<std::uint32_t>(emitters.size()),&copied);
         if (emitterStatus!=Status::Ok) copied=0;
-        auto caps=_weaponEmitters.update(equipped.weaponGenerationKey,{emitters.data(),(std::min)(std::size_t(copied),emitters.size())});
+        auto caps=_weaponEmitters.update(sessionKey,{emitters.data(),(std::min)(std::size_t(copied),emitters.size())});
         caps.laser=caps.laser && settings.laserEnabled;
         caps.flashlight=caps.flashlight && settings.flashlightEnabled;
         if ((_emitterMode==Mode::Laser && !caps.laser) || (_emitterMode==Mode::Flashlight && !caps.flashlight))_emitterMode=Mode::Off;
@@ -238,8 +239,9 @@ namespace rock_emitters
         if (supporting && (caps.laser || caps.flashlight)) {
             input::SupportTriggerRequest request;
             request.weaponSlot=0u;
-            request.weaponFormId=equipped.weaponFormId;request.weaponGenerationKey=equipped.weaponGenerationKey;request.hand=hand;
-            auto status=input->getSample(_rock.owner(),&request.sample);
+            request.weaponFormId=equipped.weaponFormId;request.hand=hand;
+            auto status=_rock.weapon()->getInteractionKey(_rock.owner(),0u,&request.weaponGenerationKey);
+            if(status==Status::Ok)status=input->getSample(_rock.owner(),&request.sample);
             if(status==Status::Ok)status=input->setSupportTrigger(_rock.owner(),&request);
             input::SupportTriggerState state;
             if(status==Status::Ok)status=input->getSupportTrigger(_rock.owner(),&state);
@@ -370,31 +372,35 @@ namespace rock_emitters
             equipped.sample.worldGeneration == snapshot.sample.worldGeneration &&
             equipped.sample.skeletonGeneration == snapshot.sample.skeletonGeneration &&
             equipped.sample.providerGeneration == snapshot.sample.providerGeneration;
-        const auto weaponGenerationKey = identityAvailable ? equipped.weaponGenerationKey : 0;
-
-        if (weaponGenerationKey == 0 ||
-            (equipped.flags & static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::WeaponDrawn))==0) {
+        constexpr auto presentFlags =
+            static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::Valid) |
+            static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::WeaponDrawn) |
+            static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::WeaponPresent);
+        if (!identityAvailable || equipped.weaponFormId == 0 ||
+            (equipped.flags & presentFlags) != presentFlags) {
             releaseAccessories();
             resetWeaponState(weapon);
             return;
         }
 
-        aim.generation = weaponGenerationKey;
-        if (weapon.weaponGenerationKey != weaponGenerationKey) {
-            if (weapon.slot == 0) crash_capture::weaponChanged(weaponGenerationKey);
+        if (weapon.sessionKey == 0 || weapon.formId != equipped.weaponFormId) {
             if (accessories) hideHitEffects();
             resetWeaponState(weapon);
-            weapon.weaponGenerationKey = weaponGenerationKey;
+            weapon.sessionKey = ++_lastWeaponSession;
+            weapon.formId = equipped.weaponFormId;
+            if (weapon.slot == 0) crash_capture::weaponChanged(weapon.sessionKey);
             logger::info(
-                "Weapon slot {} generation {}: laser enabled={}, dot={}, hit light={}, "
+                "Weapon slot {} session {} form {:08X}: laser enabled={}, dot={}, hit light={}, "
                 "debug visualizer={}.",
                 weapon.slot,
-                weapon.weaponGenerationKey,
+                weapon.sessionKey,
+                weapon.formId,
                 settings.laserEnabled,
                 settings.dotEnabled,
                 settings.hitLightEnabled,
                 settings.debugVisualizer);
         }
+        aim.generation = weapon.sessionKey;
 
         /*
          * A missing impact effect can fail at independent provider, raycast,
@@ -421,10 +427,10 @@ namespace rock_emitters
             if (logDiagnosticOnce(kDiagnosticGripQueryFailed)) {
                 logger::warn(
                     "Laser trace slot={} stage=grip-query-failed result={} "
-                    "snapshotGeneration={}.",
+                    "session={}.",
                     weapon.slot,
                     static_cast<int>(gripStatus),
-                    weaponGenerationKey);
+                    weapon.sessionKey);
             }
             releaseAccessories();
             return;
@@ -435,11 +441,10 @@ namespace rock_emitters
             if (logDiagnosticOnce(kDiagnosticGripInvalid)) {
                 logger::warn(
                     "Laser trace slot={} stage=grip-invalid flags=0x{:08X} "
-                    "stateGeneration={} snapshotGeneration={}.",
+                    "session={}.",
                     weapon.slot,
                     weaponState.flags,
-                    weaponState.weaponGenerationKey,
-                    weaponGenerationKey);
+                    weapon.sessionKey);
             }
             releaseAccessories();
             return;
@@ -451,13 +456,12 @@ namespace rock_emitters
                     kDiagnosticMuzzleUnavailable)) {
                 logger::warn(
                     "Laser trace slot={} stage=muzzle-unavailable "
-                    "flags=0x{:08X} stateGeneration={} "
-                    "snapshotGeneration={} origin=({:.3f},{:.3f},"
+                    "flags=0x{:08X} session={} "
+                    "origin=({:.3f},{:.3f},"
                     "{:.3f}) direction=({:.6f},{:.6f},{:.6f}).",
                     weapon.slot,
                     weaponState.flags,
-                    weaponState.weaponGenerationKey,
-                    weaponGenerationKey,
+                    weapon.sessionKey,
                     weaponState.muzzleOriginGame.x,
                     weaponState.muzzleOriginGame.y,
                     weaponState.muzzleOriginGame.z,
@@ -468,22 +472,20 @@ namespace rock_emitters
             releaseAccessories();
             return;
         }
-        if (weaponState.weaponGenerationKey !=
-            weaponGenerationKey) {
-            if (logDiagnosticOnce(
-                    kDiagnosticGenerationMismatch)) {
+        if (weaponState.weaponFormId != equipped.weaponFormId) {
+            if (logDiagnosticOnce(kDiagnosticWeaponMismatch)) {
                 logger::warn(
-                    "Laser trace slot={} stage=generation-mismatch "
-                    "stateGeneration={} snapshotGeneration={}.",
+                    "Laser trace slot={} stage=weapon-mismatch "
+                    "gripForm={:08X} stateForm={:08X}.",
                     weapon.slot,
-                    weaponState.weaponGenerationKey,
-                    weaponGenerationKey);
+                    weaponState.weaponFormId,
+                    equipped.weaponFormId);
             }
             releaseAccessories();
             return;
         }
 
-        const bool laserActive=accessories && updateAccessories(snapshot,equipped,weaponState,settings);
+        const bool laserActive=accessories && updateAccessories(snapshot,weapon.sessionKey,equipped,weaponState,settings);
 
         MuzzleRay ray{};
         if (!muzzle_ray_policy::buildMuzzleRay(
@@ -592,8 +594,8 @@ namespace rock_emitters
                 const auto now=GetTickCount64();
                 if(settings.stereoDiagnostics && now-_lastSurfaceDiagnostic>=2000) {
                     _lastSurfaceDiagnostic=now;
-                    logger::info("Laser surface slot={} generation={} hitDistance={:.4f} hit=({:.4f},{:.4f},{:.4f}) normalValid={} normal=({:.6f},{:.6f},{:.6f}) marker=({:.4f},{:.4f},{:.4f}) renderRadius={:.4f} planeOffset={:.4f} spillOffset={:.4f}",
-                        weapon.slot,weaponGenerationKey,raycast.hitDistanceGame,hitPoint.x,hitPoint.y,hitPoint.z,normalValid,
+                    logger::info("Laser surface slot={} session={} hitDistance={:.4f} hit=({:.4f},{:.4f},{:.4f}) normalValid={} normal=({:.6f},{:.6f},{:.6f}) marker=({:.4f},{:.4f},{:.4f}) renderRadius={:.4f} planeOffset={:.4f} spillOffset={:.4f}",
+                        weapon.slot,weapon.sessionKey,raycast.hitDistanceGame,hitPoint.x,hitPoint.y,hitPoint.z,normalValid,
                         hitPose.normal.x,hitPose.normal.y,hitPose.normal.z,hitPose.centerGame.x,hitPose.centerGame.y,hitPose.centerGame.z,
                         hitPose.renderRadiusGame,settings.dotSurfaceOffsetGame,settings.hitLightSurfaceOffsetGame);
                 }
