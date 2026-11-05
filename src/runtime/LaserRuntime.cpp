@@ -372,15 +372,10 @@ namespace rock_emitters
             equipped.sample.worldGeneration == snapshot.sample.worldGeneration &&
             equipped.sample.skeletonGeneration == snapshot.sample.skeletonGeneration &&
             equipped.sample.providerGeneration == snapshot.sample.providerGeneration;
-        constexpr auto drawnFlags =
+        constexpr auto requiredFlags =
             static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::Valid) |
-            static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::WeaponDrawn);
-        constexpr auto presentFlag =
+            static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::WeaponDrawn) |
             static_cast<std::uint32_t>(rock::api::weapon::WeaponStateFlag::WeaponPresent);
-        // Slot 1's WeaponPresent reads false during frame callbacks, which run
-        // before ROCK places that weapon this frame. getGrip answers for it:
-        // TargetUnavailable until a weapon is placed.
-        const auto requiredFlags = weapon.slot == 0 ? drawnFlags | presentFlag : drawnFlags;
         if (!identityAvailable || equipped.weaponFormId == 0 ||
             (equipped.flags & requiredFlags) != requiredFlags) {
             releaseAccessories();
@@ -429,8 +424,7 @@ namespace rock_emitters
                 weapon.slot,
                 &weaponState);
         if (gripStatus != rock::api::Status::Ok) {
-            if (gripStatus != rock::api::Status::TargetUnavailable &&
-                logDiagnosticOnce(kDiagnosticGripQueryFailed)) {
+            if (logDiagnosticOnce(kDiagnosticGripQueryFailed)) {
                 logger::warn(
                     "Laser trace slot={} stage=grip-query-failed result={} "
                     "session={}.",
