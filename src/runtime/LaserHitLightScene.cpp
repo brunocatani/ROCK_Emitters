@@ -216,6 +216,9 @@ namespace rock_emitters
             layout->diffuse = {1.0f, 1.0f, 1.0f};
             // Native LIGH creation and renderer agree: +0x178 is radius.
             layout->radiusGame = {3500.0f, 3500.0f, 3500.0f};
+            layout->constantAttenuation = 1.0f;
+            layout->linearAttenuation = 2.0f;
+            layout->quadraticAttenuation = 0.0f;
         }
         light->name = RE::BSFixedString(directional ? "ROCK_WeaponFlashlight" : "ROCK_LaserHitLight");
         light->fadeAmount = 1.0f;
