@@ -11,6 +11,8 @@
 
 namespace rock_emitters
 {
+    inline constexpr std::string_view kFlashlightNodeName{"ROCK_WeaponFlashlight"};
+
     class LaserHitLightScene final
     {
     public:
@@ -22,7 +24,8 @@ namespace rock_emitters
             laser_appearance::Color color) noexcept;
         void hide() noexcept;
         void reset() noexcept;
-        [[nodiscard]] bool showFlashlight(const RE::NiTransform& world, float intensity) noexcept;
+        // mount: the first-person weapon node the light hangs from.
+        [[nodiscard]] bool showFlashlight(const RE::NiTransform& world, float intensity, RE::NiNode* mount) noexcept;
         void preloadFlashlightTexture() noexcept;
         // Only native NiPointLight objects are accepted. Used for restoring
         // authored weapon lights while replacement owns their illumination.
@@ -31,7 +34,7 @@ namespace rock_emitters
 
     private:
         [[nodiscard]] bool ensureLight(float intensity, bool directional = false, float impactRadiusGame = 96.0f) noexcept;
-        [[nodiscard]] bool ensureAttached() noexcept;
+        [[nodiscard]] bool ensureAttached(RE::NiNode* parent) noexcept;
 
         RE::NiPointer<RE::NiAVObject> _light;
         RE::NiPointer<RE::NiRefObject> _rendererProxy;

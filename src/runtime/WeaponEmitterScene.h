@@ -12,6 +12,8 @@ namespace rock_emitters {
         weapon_emitter::Capabilities update(std::uint64_t generation, std::span<const rock::api::weapon::Emitter> emitters);
         void reset() noexcept;
         bool flashlightWorld(const rock::api::weapon::Grip&, RE::NiTransform&) const noexcept;
+        // The first-person weapon node the flashlight is mounted on, or null.
+        RE::NiNode* mount() const noexcept { return _root.get(); }
         // Render hooks borrow live geometry only for the duration of the draw.
         static bool suppressDraw(const RE::NiAVObject*) noexcept;
         static bool filtering() noexcept;

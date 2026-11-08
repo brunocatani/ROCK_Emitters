@@ -57,6 +57,8 @@ void WeaponEmitterScene::discover(RE::NiNode* root) {
     while(size && visited++<pending.size()) {
         const auto entry=pending[--size];auto* node=entry.node;if(!node)continue;
         const auto nodeName=name(node);
+        // Emitters' own flashlight hangs from this weapon; it is not authored hardware.
+        if(nodeName==kFlashlightNodeName)continue;
         auto* shape=node->IsTriShape();
         const auto* property=shape?shape->GetRuntimeData().properties[1].get():nullptr;
         const std::string_view material=property && property->name.c_str()?property->name.c_str():"";
