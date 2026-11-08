@@ -270,7 +270,7 @@ namespace rock_emitters
         // unregisters it and the next press registers a new one.
         if(_emitterMode==Mode::Flashlight) {
             RE::NiTransform world;
-            if(!_weaponEmitters.flashlightWorld(grip,world) || !_weaponLight.showFlashlight(world,settings.flashlightIntensity,_weaponEmitters.mount()))_weaponLight.hide();
+            if(!_weaponEmitters.flashlightWorld(grip,world) || !_weaponLight.showFlashlight(world,settings.flashlightIntensity))_weaponLight.hide();
         } else _weaponLight.reset();
         return _emitterMode==Mode::Laser && caps.laser;
     }

@@ -217,7 +217,7 @@ namespace rock_emitters
             // Native LIGH creation and renderer agree: +0x178 is radius.
             layout->radiusGame = {3500.0f, 3500.0f, 3500.0f};
         }
-        light->name = RE::BSFixedString(directional ? kFlashlightNodeName.data() : "ROCK_LaserHitLight");
+        light->name = RE::BSFixedString(directional ? "ROCK_WeaponFlashlight" : "ROCK_LaserHitLight");
         light->fadeAmount = 1.0f;
         fo4vr_scene::setAppCulled(light.get(), true);
 
@@ -303,8 +303,10 @@ namespace rock_emitters
         return true;
     }
 
-    bool LaserHitLightScene::ensureAttached(RE::NiNode* currentParent) noexcept
+    bool LaserHitLightScene::ensureAttached() noexcept
     {
+        auto* currentParent =
+            fo4vr_scene::currentPlayerWorldRoot();
         if (!currentParent ||
             !fo4vr_scene::finiteTransform(
                 currentParent->world)) {
@@ -346,7 +348,7 @@ namespace rock_emitters
             !std::isfinite(surfaceOffsetGame) ||
             surfaceOffsetGame < 0.0f ||
             !ensureLight(intensity,false,radiusGame) ||
-            !ensureAttached(fo4vr_scene::currentPlayerWorldRoot())) {
+            !ensureAttached()) {
             hide();
             return false;
         }
@@ -434,10 +436,10 @@ namespace rock_emitters
         pointLightLayout(light)->dimmer=value;return true;
     }
 
-    bool LaserHitLightScene::showFlashlight(const RE::NiTransform& world, float intensity, RE::NiNode* mount) noexcept
+    bool LaserHitLightScene::showFlashlight(const RE::NiTransform& world, float intensity) noexcept
     {
         if (!std::isfinite(intensity) || intensity<=0 || !fo4vr_scene::finiteTransform(world) ||
-            !ensureLight(intensity,true) || !ensureAttached(mount)) { hide();return false; }
+            !ensureLight(intensity,true) || !ensureAttached()) { hide();return false; }
         const auto local=fo4vr_scene::worldToParentLocal(_parent->world,world);
         if (!fo4vr_scene::finiteTransform(local)) { hide();return false; }
         _light->local=local;
