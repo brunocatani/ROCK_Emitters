@@ -10,6 +10,8 @@
 #include "runtime/ReticlePassSubmission.h"
 #include "runtime/ReticleQualification.h"
 #include "runtime/ReticleMeshReadback.h"
+
+#include <RPS/Runtime/HookChain.h>
 #include "runtime/ReticleVisibilityProbe.h"
 #include "runtime/ReticleVertexColor.h"
 #include "runtime/ReticleCachePolicy.h"
@@ -1372,7 +1374,16 @@ namespace rock_emitters
                 logger::info("Reticle draw compatibility: chaining through existing E9 detour at Fallout4VR.exe+0x{:X} -> 0x{:X}; native tail verified.",
                     kDrawPass, drawEntry.detour);
             }
-            checkSignature(kDrawBatches, reticle_draw_hook::batchEntrySignature);
+            // The batch entry's prologue, or another plugin's jump there, which
+            // the batch hook then chains through instead of the copied prologue.
+            const auto batchEntry =
+                RPS::Runtime::HookChain::resolveEntry(base + kDrawBatches, reticle_draw_hook::batchEntrySignature);
+            if (batchEntry.foreign()) {
+                logger::info("Reticle batch compatibility: chaining through {}'s detour at Fallout4VR.exe+0x{:X}.",
+                    batchEntry.owner, kDrawBatches);
+            } else {
+                checkSignature(kDrawBatches, reticle_draw_hook::batchEntrySignature);
+            }
             const auto runPassEntry = reticle_run_pass::inspect(base + kRunPass, readBytes, executable);
             if (!runPassEntry.valid) {
                 valid = false;
@@ -1426,11 +1437,15 @@ namespace rock_emitters
                 FlushInstructionCache(GetCurrentProcess(), originalCode, thunk.size());
                 s.original = reinterpret_cast<DrawPass>(originalCode);
             }
-            const auto batchThunk = reticle_draw_hook::batchOriginalThunk(base + kDrawBatches + reticle_draw_hook::batchDisplacedBytes);
-            auto* originalBatchCode = trampoline.allocate(batchThunk.size());
-            std::memcpy(originalBatchCode, batchThunk.data(), batchThunk.size());
-            FlushInstructionCache(GetCurrentProcess(), originalBatchCode, batchThunk.size());
-            s.originalBatches = reinterpret_cast<DrawBatches>(originalBatchCode);
+            if (batchEntry.foreign()) {
+                s.originalBatches = reinterpret_cast<DrawBatches>(batchEntry.callee);
+            } else {
+                const auto batchThunk = reticle_draw_hook::batchOriginalThunk(base + kDrawBatches + reticle_draw_hook::batchDisplacedBytes);
+                auto* originalBatchCode = trampoline.allocate(batchThunk.size());
+                std::memcpy(originalBatchCode, batchThunk.data(), batchThunk.size());
+                FlushInstructionCache(GetCurrentProcess(), originalBatchCode, batchThunk.size());
+                s.originalBatches = reinterpret_cast<DrawBatches>(originalBatchCode);
+            }
             (void)trampoline.write_branch<6>(base + kDrawPass, drawHook);
             FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<const void*>(base + kDrawPass), 6);
             (void)trampoline.write_branch<5>(base + kDrawBatches, batchHook);

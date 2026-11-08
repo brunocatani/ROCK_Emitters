@@ -60,6 +60,12 @@ set(RPSUI_INCLUDE_DIR "${WORKSPACE_ROOT}/../ui_mods/RPS_UI_Framework/include"
 if(NOT EXISTS "${RPSUI_INCLUDE_DIR}/RPS_UI_Framework/WorldDraw.h")
   message(FATAL_ERROR "RPS UI Framework headers not found in '${RPSUI_INCLUDE_DIR}'; set RPSUI_INCLUDE_DIR.")
 endif()
+# RPS Framework's hook chaining (header only).
+set(RPS_FRAMEWORK_INCLUDE_DIR "${WORKSPACE_ROOT}/my_frameworks_and_sdks/RPS_Framework/include"
+  CACHE PATH "RPS Framework public include directory")
+if(NOT EXISTS "${RPS_FRAMEWORK_INCLUDE_DIR}/RPS/Runtime/HookChain.h")
+  message(FATAL_ERROR "RPS Framework headers not found in '${RPS_FRAMEWORK_INCLUDE_DIR}'; set RPS_FRAMEWORK_INCLUDE_DIR.")
+endif()
 
 project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 
@@ -164,6 +170,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   "${BUILD_DIR}/include"
   "${ROCK_INCLUDE_DIR}"
   "${RPSUI_INCLUDE_DIR}"
+  "${RPS_FRAMEWORK_INCLUDE_DIR}"
   "${SOURCE_DIR}"
 )
 
