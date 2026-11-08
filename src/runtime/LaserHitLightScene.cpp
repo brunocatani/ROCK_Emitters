@@ -254,6 +254,7 @@ namespace rock_emitters
                 _factoryFailureLogged=true;return false;
             }
             descriptor.gobo=directional ? _gobo.get() : nullptr;
+            if (directional) descriptor.shadows=0;
             if (!directional) {
                 // The native omni LIGH path copies this same engine threshold
                 // (0x3071DF), then the factory selects two shadow hemispheres
@@ -299,7 +300,7 @@ namespace rock_emitters
         _light = std::move(light);
         _rendererProxy = std::move(rendererProxy);
         _factoryFailureLogged = false;
-        logger::info("Created persistent native {} light.",directional ? "weapon cone/shadow" : "laser impact/omni-shadow");
+        logger::info("Registered native {} light.",directional ? "weapon flashlight cone" : "laser impact/omni-shadow");
         return true;
     }
 

@@ -265,10 +265,13 @@ namespace rock_emitters
         } else if(_triggerClaimed) {
             (void)input->clearSupportTrigger(_rock.owner());_triggerClaimed=false;_triggerHand=Hand::None;
         }
+        // An off flashlight leaves no light behind: a registered shadow light keeps
+        // its shadow pass wherever it was left even at zero dimmer, so off
+        // unregisters it and the next press registers a new one.
         if(_emitterMode==Mode::Flashlight) {
             RE::NiTransform world;
             if(!_weaponEmitters.flashlightWorld(grip,world) || !_weaponLight.showFlashlight(world,settings.flashlightIntensity))_weaponLight.hide();
-        } else _weaponLight.hide();
+        } else _weaponLight.reset();
         return _emitterMode==Mode::Laser && caps.laser;
     }
 
@@ -317,7 +320,7 @@ namespace rock_emitters
                 // resets it at the next accessory update.
                 if(_triggerClaimed && _rock.input()) (void)_rock.input()->clearSupportTrigger(_rock.owner());
                 _triggerClaimed=false;_triggerHand=rock::api::Hand::None;
-                _weaponEmitters.reset();_weaponLight.hide();
+                _weaponEmitters.reset();_weaponLight.reset();
             } else resetAccessories();
             ReticleRenderer::clear();
             for (auto& weapon : _slots) resetWeaponState(weapon);
