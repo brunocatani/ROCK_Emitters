@@ -1,0 +1,66 @@
+## ROCK_Emitters_example.toml - every option with its default and help
+## Reference only: ROCK Emitters never reads this file. The first time it starts it writes this same text as
+## ROCK_Emitters.toml in Documents\My Games\Fallout4VR\Mods_Config\ROCK_Emitters.
+
+## === 01. Emitters ===
+[Main]
+## Turns ROCK Emitters on; every option below needs it.
+Enabled = true
+
+## The laser, including its dot, hit light and debug visualizer.
+LaserEnabled = true
+
+## Only installed emitters; the support hand's trigger cycles Off, Laser and Flashlight. false keeps the
+## always-on laser test.
+WeaponEmitterControl = true
+
+## The weapon flashlight.
+FlashlightEnabled = true
+
+## Weapon flashlight intensity. Range: 0.1 to 20.
+FlashlightIntensity = 1.8
+
+## Corrects sight aiming and parallax; false restores the original sight reticle.
+CorrectedReticles = true
+
+## Illuminates weak sight artwork and recovers missing or tiny aim marks.
+ReticleVisibilityAssist = true
+
+## Brightness of all corrected artwork while ReticleVisibilityAssist is on. Range: 0.25 to 16.
+ReticleBrightness = 2.0
+
+## Shows the laser's impact dot.
+DotEnabled = true
+
+## Lights the surroundings of the laser's impact.
+HitLightEnabled = true
+
+## Draws the laser's debug ray (needs RPS UI Framework).
+DebugVisualizer = false
+
+## Logs stereo sight diagnostics.
+StereoDiagnostics = false
+
+## Laser dot radius in game units. Range: 0.05 to 4.
+DotRadius = 0.55
+
+## Laser dot emission at distance. Range: 1 to 128.
+DotEmissionScale = 32.0
+
+## Laser dot emission nearby; never less than DotEmissionScale. Range: 1 to 128.
+DotNearEmissionScale = 64.0
+
+## How far the dot stands off the surface, in game units. Range: 0.001 to 0.5.
+DotSurfaceOffset = 0.05
+
+## Laser spill light intensity. Range: 0.05 to 10.
+HitLightIntensity = 6.0
+
+## Laser spill light radius in game units. Range: 1 to 512.
+HitLightRadius = 96.0
+
+## Laser color: Red, Green or Purple.
+LaserColor = "Red"
+
+## How far the spill light stands off the surface, in game units. Range: 0.05 to 4.
+HitLightSurfaceOffset = 0.75

@@ -2,11 +2,15 @@
 
 #include "runtime/LaserAppearance.h"
 
+#include <RPS/Settings/Store.h>
+
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace rock_emitters
 {
@@ -34,15 +38,27 @@ namespace rock_emitters
         float hitLightSurfaceOffsetGame{ 0.75f };
     };
 
-    // The service thread owns all filesystem access. ROCK's frame callback
-    // reads a coherent snapshot from atomically published scalar settings.
+    // ROCK_Emitters.toml through RPS Framework's settings store. The service
+    // thread owns all filesystem access, including the store. ROCK's frame
+    // callback reads a coherent snapshot from atomically published scalar settings.
     class EmitterConfig final
     {
     public:
+        static constexpr std::string_view kFileName = "ROCK_Emitters.toml";
+
         void initialize() noexcept;
         void poll() noexcept;
 
         [[nodiscard]] EmitterSettings snapshot() const noexcept;
+
+        // The [Main] options in file order, and the INI keys of earlier versions.
+        [[nodiscard]] static std::vector<RPS::Settings::Definition> definitions();
+        [[nodiscard]] static std::unique_ptr<RPS::Settings::Store> makeStore(const std::filesystem::path& directory);
+        // Loaded values, or nullopt with the reason when one is out of range;
+        // the last valid settings then stay active.
+        [[nodiscard]] static std::optional<EmitterSettings> fromStore(
+            const RPS::Settings::Store& store,
+            std::string& error) noexcept;
 
     private:
         struct FileStamp
@@ -53,16 +69,13 @@ namespace rock_emitters
             [[nodiscard]] bool operator==(const FileStamp&) const = default;
         };
 
-        [[nodiscard]] static std::filesystem::path resolvePath() noexcept;
+        [[nodiscard]] static std::filesystem::path resolveDirectory() noexcept;
         [[nodiscard]] static std::optional<FileStamp> captureStamp(
             const std::filesystem::path& path) noexcept;
-        [[nodiscard]] static std::optional<EmitterSettings> parseSettings(
-            const std::filesystem::path& path,
-            std::string& error) noexcept;
-        [[nodiscard]] bool ensureDefaultFile() noexcept;
         void reload(bool initialLoad, const FileStamp& stamp) noexcept;
         void publish(const EmitterSettings& settings) noexcept;
 
+        std::unique_ptr<RPS::Settings::Store> _store;
         std::filesystem::path _path;
         std::optional<FileStamp> _observedStamp;
         std::atomic_uint64_t _settingsRevision{ 0 };

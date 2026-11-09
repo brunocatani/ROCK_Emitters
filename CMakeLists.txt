@@ -60,12 +60,10 @@ set(RPSUI_INCLUDE_DIR "${WORKSPACE_ROOT}/../ui_mods/RPS_UI_Framework/include"
 if(NOT EXISTS "${RPSUI_INCLUDE_DIR}/RPS_UI_Framework/WorldDraw.h")
   message(FATAL_ERROR "RPS UI Framework headers not found in '${RPSUI_INCLUDE_DIR}'; set RPSUI_INCLUDE_DIR.")
 endif()
-# RPS Framework's hook chaining (header only).
-set(RPS_FRAMEWORK_INCLUDE_DIR "${WORKSPACE_ROOT}/my_frameworks_and_sdks/RPS_Framework/include"
-  CACHE PATH "RPS Framework public include directory")
-if(NOT EXISTS "${RPS_FRAMEWORK_INCLUDE_DIR}/RPS/Runtime/HookChain.h")
-  message(FATAL_ERROR "RPS Framework headers not found in '${RPS_FRAMEWORK_INCLUDE_DIR}'; set RPS_FRAMEWORK_INCLUDE_DIR.")
-endif()
+# RPS Framework's staged package: the settings file (RPS::Settings) and the
+# header-only hook chaining (RPS/Runtime/HookChain.h).
+set(RPSFramework_DIR "${WORKSPACE_ROOT}/my_frameworks_and_sdks/RPS_Framework/build-fast/stage/lib/cmake/RPSFramework"
+  CACHE PATH "RPS Framework staged package")
 
 project(${NAME} VERSION ${VERSION} LANGUAGES CXX)
 
@@ -133,6 +131,7 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/exports.def"
   "${SOURCE_DIR}/runtime/EmitterConfig.cpp"
   "${SOURCE_DIR}/runtime/EmitterConfig.h"
+  "${SOURCE_DIR}/runtime/EmitterSettingsFile.cpp"
   "${SOURCE_DIR}/runtime/Fo4VrScene.h"
   "${SOURCE_DIR}/runtime/LaserDotScene.cpp"
   "${SOURCE_DIR}/runtime/LaserDotScene.h"
@@ -170,12 +169,13 @@ target_include_directories(${PROJECT_NAME} PRIVATE
   "${BUILD_DIR}/include"
   "${ROCK_INCLUDE_DIR}"
   "${RPSUI_INCLUDE_DIR}"
-  "${RPS_FRAMEWORK_INCLUDE_DIR}"
   "${SOURCE_DIR}"
 )
 
 find_package(spdlog CONFIG REQUIRED)
+find_package(RPSFramework CONFIG REQUIRED)
 target_link_libraries(${PROJECT_NAME} PRIVATE
+  RPS::Settings
   ROCKEmittersCore
   ROCKEmittersCrashCapture
   CommonLibF4::CommonLibF4
@@ -262,6 +262,16 @@ if(BUILD_ROCK_EMITTERS_TESTS)
   target_compile_features(ROCKEmittersWeaponEmitterTests PRIVATE cxx_std_23)
   target_include_directories(ROCKEmittersWeaponEmitterTests PRIVATE "${SOURCE_DIR}")
   add_test(NAME ROCKEmittersWeaponEmitterTests COMMAND "$<TARGET_FILE:ROCKEmittersWeaponEmitterTests>")
+
+  add_executable(ROCKEmittersSettingsTests "${ROOT_DIR}/tests/SettingsFileTests.cpp"
+    "${SOURCE_DIR}/runtime/EmitterSettingsFile.cpp")
+  target_compile_features(ROCKEmittersSettingsTests PRIVATE cxx_std_23)
+  target_include_directories(ROCKEmittersSettingsTests PRIVATE "${SOURCE_DIR}")
+  target_link_libraries(ROCKEmittersSettingsTests PRIVATE RPS::Settings)
+  target_compile_options(ROCKEmittersSettingsTests PRIVATE /UNDEBUG /utf-8)
+  target_compile_definitions(ROCKEmittersSettingsTests PRIVATE NOMINMAX
+    ROCK_EMITTERS_SETTINGS_TEST_DIR="${BUILD_DIR}/settings-test")
+  add_test(NAME ROCKEmittersSettingsTests COMMAND "$<TARGET_FILE:ROCKEmittersSettingsTests>" "${ROOT_DIR}/data/config")
 
   add_executable(ROCKEmittersReticleTests "${ROOT_DIR}/tests/ReticleTests.cpp")
   target_compile_features(ROCKEmittersReticleTests PRIVATE cxx_std_23)
