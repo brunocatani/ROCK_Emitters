@@ -83,6 +83,8 @@ namespace rock_emitters
         std::uint64_t _accessoryTransition{}, _triggerSequence{};
         rock::api::Hand _triggerHand{rock::api::Hand::None};
         bool _triggerClaimed{}, _inputUnavailableLogged{};
+        // The support grip goes through another mod's part target; its trigger is that mod's.
+        bool _triggerYielded{};
         int _triggerResult{-1};
         bool _configStarted{ false };
         std::atomic_bool _sessionResetRequested{ false };

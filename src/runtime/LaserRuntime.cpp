@@ -233,10 +233,21 @@ namespace rock_emitters
         caps.laser=caps.laser && settings.laserEnabled;
         caps.flashlight=caps.flashlight && settings.flashlightEnabled;
         if ((_emitterMode==Mode::Laser && !caps.laser) || (_emitterMode==Mode::Flashlight && !caps.flashlight))_emitterMode=Mode::Off;
-        // The weapon's support grip hand owns the accessory trigger.
+        // The weapon's support grip hand owns the accessory trigger, unless the
+        // grip goes through another mod's part target (a part that mod lets the
+        // hand hold, such as a scope it detaches): that mod owns the trigger then.
         const auto hand=equipped.supportHand;
         const bool supporting=hand!=Hand::None;
-        if (supporting && (caps.laser || caps.flashlight)) {
+        weaponparts::GripState partGrip{};
+        const bool partOwnedElsewhere=supporting && _rock.parts() &&
+            _rock.parts()->getGripState(_rock.owner(),hand,&partGrip)==Status::Ok && partGrip.active &&
+            partGrip.targetOwner!=0 && partGrip.targetOwner!=_rock.owner();
+        if (partOwnedElsewhere!=_triggerYielded) {
+            logger::info("Weapon emitter trigger {} part owner={:#x} part={:08X}",partOwnedElsewhere?"yielded to":"back from",
+                partGrip.targetOwner,partGrip.omodFormId);
+            _triggerYielded=partOwnedElsewhere;
+        }
+        if (supporting && !partOwnedElsewhere && (caps.laser || caps.flashlight)) {
             input::SupportTriggerRequest request;
             request.weaponSlot=0u;
             request.weaponFormId=equipped.weaponFormId;request.hand=hand;

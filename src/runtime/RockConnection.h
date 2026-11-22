@@ -4,6 +4,7 @@
 #include <ROCK/Collision.h>
 #include <ROCK/Input.h>
 #include <ROCK/Weapon.h>
+#include <ROCK/WeaponParts.h>
 
 namespace rock_emitters
 {
@@ -53,6 +54,11 @@ namespace rock_emitters
                 // only automatic accessory control needs the support trigger.
                 const auto inputStatus = _client.acquire(input::kSupportedPermissions, _input);
                 if (inputStatus != Status::Ok) _input=nullptr;
+                // Grip owners: the trigger is left to a mod whose part target
+                // holds the support grip. Without it the trigger is never yielded.
+                const auto partsStatus = _client.acquire(
+                    static_cast<std::uint32_t>(weaponparts::Permission::Read), _parts);
+                if (partsStatus != Status::Ok) _parts=nullptr;
             }
             if (status == Status::Ok) {
                 status = _core->registerFrameCallback(
@@ -78,6 +84,7 @@ namespace rock_emitters
             _weapon = nullptr;
             _input = nullptr;
             _collision = nullptr;
+            _parts = nullptr;
             _callbackToken = 0;
             return rock::api::Status::Ok;
         }
@@ -87,6 +94,7 @@ namespace rock_emitters
         [[nodiscard]] std::uint64_t callbackToken() const noexcept { return _callbackToken; }
         [[nodiscard]] const rock::api::weapon::Api* weapon() const noexcept { return _weapon; }
         [[nodiscard]] const rock::api::collision::Api* collision() const noexcept { return _collision; }
+        [[nodiscard]] const rock::api::weaponparts::Api* parts() const noexcept { return _parts; }
 
     private:
         rock::api::Client _client;
@@ -94,6 +102,7 @@ namespace rock_emitters
         const rock::api::weapon::Api* _weapon{};
         const rock::api::input::Api* _input{};
         const rock::api::collision::Api* _collision{};
+        const rock::api::weaponparts::Api* _parts{};
         std::uint64_t _callbackToken{};
     };
 }
