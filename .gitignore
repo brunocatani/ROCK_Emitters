@@ -4,3 +4,5 @@ build*/
 CMakeUserPresets.json
 *.user
 AGENTS.md
+/research/
+__pycache__/
