@@ -252,8 +252,8 @@ namespace rock_emitters::render_pass_trace
                 added.reported = 1;
                 fresh = added;
             }
-            // New signature: log it when a plugin is on the stack, or when it
-            // releases a pass the submission thread may still draw.
+            // New signature: log it when a plugin is on the stack, or when a
+            // thread other than the lock owner releases a pass mid-frame.
             std::string stack;
             bool plugin{};
             for (std::size_t f = 0; f < fresh.frameCount; ++f) {
@@ -262,7 +262,7 @@ namespace rock_emitters::render_pass_trace
                 stack += f ? " < " : "";
                 stack += location.text;
             }
-            if (!plugin && phase != Phase::ReplayOther) {
+            if (!plugin && phase != Phase::ReplayOther && phase != Phase::RenderOther && phase != Phase::Unknown) {
                 return;
             }
             PassSample sample{};
