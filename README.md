@@ -172,7 +172,7 @@ They cover the settings file and its example, the Mods Config page against the o
 
 ## Credits
 
-The flashlight's light pattern, `WeaponFlashlight.dds`, is the `4_F4_PA_Dim.DDS` texture from [F4VR-ImmersiveFlashlight](https://github.com/ArthurHub/F4VR-ImmersiveFlashlight) by ArthurHub, and the weapon light's appearance follows that mod. Its license is kept in [data/mod/ROCK_Emitters/third-party/ImmersiveFlashlightVR](data/mod/ROCK_Emitters/third-party/ImmersiveFlashlightVR/).
+Thanks to [Arthur](https://github.com/ArthurHub) for [F4VR-ImmersiveFlashlight](https://github.com/ArthurHub/F4VR-ImmersiveFlashlight): the flashlight's light pattern, `WeaponFlashlight.dds`, is that mod's `4_F4_PA_Dim.DDS` texture, and the weapon light's appearance follows it. Its license and a notice are installed with the texture and kept in [data/mod/ROCK_Emitters/third-party/ImmersiveFlashlightVR](data/mod/ROCK_Emitters/third-party/ImmersiveFlashlightVR/).
 
 ## License
 
