@@ -1426,7 +1426,6 @@ namespace rock_emitters
             s.runPass = reinterpret_cast<RunPass>(base + kRunPass);
             s.restorePass = reinterpret_cast<ContextAction>(base + kRestorePass);
             s.firstPerson = reinterpret_cast<FirstPersonRoot>(base + kFirstPersonRoot);
-            F4SE::AllocTrampoline(128);
             auto& trampoline = F4SE::GetTrampoline();
             if (drawEntry.detour) {
                 s.original = reinterpret_cast<DrawPass>(drawEntry.detour);

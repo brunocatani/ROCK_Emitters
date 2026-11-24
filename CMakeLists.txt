@@ -141,6 +141,8 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/runtime/LaserRuntime.cpp"
   "${SOURCE_DIR}/runtime/LaserRuntime.h"
   "${SOURCE_DIR}/runtime/RockConnection.h"
+  "${SOURCE_DIR}/runtime/RenderPassLifetimeTrace.cpp"
+  "${SOURCE_DIR}/runtime/RenderPassLifetimeTrace.h"
   "${SOURCE_DIR}/runtime/ReticleRenderer.cpp"
   "${SOURCE_DIR}/runtime/ReticleRenderer.h"
   "${SOURCE_DIR}/runtime/ReticleDrawHook.h"

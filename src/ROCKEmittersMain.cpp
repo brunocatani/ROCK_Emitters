@@ -1,6 +1,7 @@
 #include "PCH.h"
 
 #include "runtime/LaserRuntime.h"
+#include "runtime/RenderPassLifetimeTrace.h"
 #include "support/CrashCapture.h"
 #include "CrashCaptureConfig.h"
 
@@ -157,8 +158,12 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(
             return false;
         }
         F4SE::Init(a_f4se, false);
+        // One trampoline for every hook of the plugin: the reticle draw and
+        // batch entries and the render pass trace's release calls.
+        F4SE::AllocTrampoline(256);
 
         startCrashCapture();
+        rock_emitters::render_pass_trace::install();
 
         const auto* messaging = F4SE::GetMessagingInterface();
         if (!messaging ||

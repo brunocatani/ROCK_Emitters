@@ -66,6 +66,7 @@ namespace rock_emitters
                     _debugVisualizer.load(
                         std::memory_order_relaxed),
                 .stereoDiagnostics = _stereoDiagnostics.load(std::memory_order_relaxed),
+                .renderPassTrace = _renderPassTrace.load(std::memory_order_relaxed),
                 .correctedReticles = _correctedReticles.load(std::memory_order_relaxed),
                 .reticleVisibilityAssist = _reticleVisibilityAssist.load(std::memory_order_relaxed),
                 .reticleBrightness = _reticleBrightness.load(std::memory_order_relaxed),
@@ -116,6 +117,7 @@ namespace rock_emitters
             settings.debugVisualizer,
             std::memory_order_relaxed);
         _stereoDiagnostics.store(settings.stereoDiagnostics,std::memory_order_relaxed);
+        _renderPassTrace.store(settings.renderPassTrace, std::memory_order_relaxed);
         _correctedReticles.store(settings.correctedReticles, std::memory_order_relaxed);
         _reticleVisibilityAssist.store(settings.reticleVisibilityAssist, std::memory_order_relaxed);
         _reticleBrightness.store(settings.reticleBrightness, std::memory_order_relaxed);

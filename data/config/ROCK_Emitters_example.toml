@@ -41,6 +41,9 @@ DebugVisualizer = false
 ## Logs stereo sight diagnostics.
 StereoDiagnostics = false
 
+## Crash research: logs which code frees a render pass while the render thread still draws the frame.
+RenderPassTrace = false
+
 ## Laser dot radius in game units. Range: 0.05 to 4.
 DotRadius = 0.55
 

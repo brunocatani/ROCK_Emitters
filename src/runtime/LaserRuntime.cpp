@@ -6,6 +6,7 @@
 #include "runtime/LaserDotPolicy.h"
 #include "runtime/MuzzleRayPolicy.h"
 #include "runtime/ReticleRenderer.h"
+#include "runtime/RenderPassLifetimeTrace.h"
 
 namespace rock_emitters
 {
@@ -316,6 +317,8 @@ namespace rock_emitters
         }
 
         const auto settings = _config.snapshot();
+        render_pass_trace::setEnabled(settings.renderPassTrace);
+        render_pass_trace::report();
         ReticleRenderer::setStereoDiagnostics(settings.stereoDiagnostics);
         const bool laserEnabled = settings.laserEnabled &&
             (settings.dotEnabled || settings.hitLightEnabled || settings.debugVisualizer);

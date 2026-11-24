@@ -64,6 +64,8 @@ namespace rock_emitters
             toggle("HitLightEnabled", "bHitLightEnabled", &S::hitLightEnabled, "Lights the surroundings of the laser's impact."),
             toggle("DebugVisualizer", "bDebugVisualizer", &S::debugVisualizer, "Draws the laser's debug ray (needs RPS UI Framework)."),
             toggle("StereoDiagnostics", "bStereoDiagnostics", &S::stereoDiagnostics, "Logs stereo sight diagnostics."),
+            toggle("RenderPassTrace", "bRenderPassTrace", &S::renderPassTrace,
+                "Crash research: logs which code frees a render pass while the render thread still draws the frame."),
             number("DotRadius", "fDotRadius", &S::dotRadiusGame, 0.05f, 4.0f, "Laser dot radius in game units."),
             number("DotEmissionScale", "fDotEmissionScale", &S::dotEmissionScale, 1.0f, laser_appearance::maximumEmission,
                 "Laser dot emission at distance."),
