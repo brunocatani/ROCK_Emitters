@@ -3,7 +3,7 @@
   "modName": "ROCK_Emitters",
   "displayName": "ROCK Emitters",
   "help": "Weapon lasers and flashlights, the laser's impact dot and spill light, and corrected sight reticles.",
-  "category": "Weapons and Armor",
+  "category": "VR",
   "specVersion": 1,
   "f4sePluginRequirements": ["ROCK_Emitters"],
   "files": {
