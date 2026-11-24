@@ -7,7 +7,10 @@
       "cacheVariables": {
         "POST_BUILD_COPY_PLUGIN": true,
         "COPY_PLUGIN_BASE_PATH": "D:/path/to/mods/ROCK_Emitters",
-        "COMMON_LIB_F4VR_PATH": "D:/path/to/PROJECT_ROCK_V2/libraries_and_tools/CommonLibF4VR"
+        "COMMON_LIB_F4VR_PATH": "D:/path/to/CommonLibF4VR",
+        "ROCK_INCLUDE_DIR": "D:/path/to/ROCK/include",
+        "RPSUI_INCLUDE_DIR": "D:/path/to/RPS_UI_Framework/include",
+        "RPSFramework_DIR": "D:/path/to/RPS_Framework/build-fast/stage/lib/cmake/RPSFramework"
       }
     }
   ]

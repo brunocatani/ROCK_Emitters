@@ -1,4 +1,4 @@
 WeaponFlashlight.dds is the 4_F4_PA_Dim.DDS gobo from F4VR-ImmersiveFlashlight.
-Source checkout supplied by the user: F:/fo4dev/mods to port/F4VR-ImmersiveFlashlight
+Source: https://github.com/ArthurHub/F4VR-ImmersiveFlashlight
 The original distribution license is retained in COPYING.
-Weapon-light appearance and native light handling reference Config, LiveLight, and Flashlight in that checkout.
+Weapon-light appearance and native light handling reference Config, LiveLight, and Flashlight in that source.
