@@ -129,6 +129,9 @@ add_library(${PROJECT_NAME} SHARED
   "${SOURCE_DIR}/PCH.h"
   "${SOURCE_DIR}/ROCKEmittersMain.cpp"
   "${SOURCE_DIR}/exports.def"
+  "${SOURCE_DIR}/mods-config/ModsConfigClient.cpp"
+  "${SOURCE_DIR}/mods-config/ModsConfigClient.h"
+  "${SOURCE_DIR}/mods-config/ModsConfigFO4Api.h"
   "${SOURCE_DIR}/runtime/EmitterConfig.cpp"
   "${SOURCE_DIR}/runtime/EmitterConfig.h"
   "${SOURCE_DIR}/runtime/EmitterSettingsFile.cpp"
@@ -274,6 +277,18 @@ if(BUILD_ROCK_EMITTERS_TESTS)
   target_compile_definitions(ROCKEmittersSettingsTests PRIVATE NOMINMAX
     ROCK_EMITTERS_SETTINGS_TEST_DIR="${BUILD_DIR}/settings-test")
   add_test(NAME ROCKEmittersSettingsTests COMMAND "$<TARGET_FILE:ROCKEmittersSettingsTests>" "${ROOT_DIR}/data/config")
+
+  find_package(nlohmann_json CONFIG REQUIRED)
+  add_executable(ROCKEmittersModsConfigSpecTests "${ROOT_DIR}/tests/ModsConfigSpecTests.cpp"
+    "${SOURCE_DIR}/runtime/EmitterSettingsFile.cpp")
+  target_compile_features(ROCKEmittersModsConfigSpecTests PRIVATE cxx_std_23)
+  target_include_directories(ROCKEmittersModsConfigSpecTests PRIVATE "${SOURCE_DIR}")
+  target_link_libraries(ROCKEmittersModsConfigSpecTests PRIVATE RPS::Settings nlohmann_json::nlohmann_json)
+  target_compile_options(ROCKEmittersModsConfigSpecTests PRIVATE /utf-8)
+  target_compile_definitions(ROCKEmittersModsConfigSpecTests PRIVATE NOMINMAX
+    ROCK_EMITTERS_MODS_CONFIG_SPEC="${ROOT_DIR}/data/mod/ModsConfigFO4/Config/ROCK_Emitters/spec.json"
+    ROCK_EMITTERS_MODS_CONFIG_TEST_DIR="${BUILD_DIR}/mods-config-spec-test")
+  add_test(NAME ROCKEmittersModsConfigSpecTests COMMAND "$<TARGET_FILE:ROCKEmittersModsConfigSpecTests>")
 
   add_executable(ROCKEmittersReticleTests "${ROOT_DIR}/tests/ReticleTests.cpp")
   target_compile_features(ROCKEmittersReticleTests PRIVATE cxx_std_23)

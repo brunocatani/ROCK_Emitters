@@ -1,0 +1,311 @@
+{
+  "minSchemaVersion": 1,
+  "modName": "ROCK_Emitters",
+  "displayName": "ROCK Emitters",
+  "help": "Weapon lasers and flashlights, the laser's impact dot and spill light, and corrected sight reticles.",
+  "category": "Weapons and Armor",
+  "specVersion": 1,
+  "f4sePluginRequirements": ["ROCK_Emitters"],
+  "files": {
+    "config": { "format": "toml", "root": "myGames", "path": "Mods_Config/ROCK_Emitters/ROCK_Emitters.toml" }
+  },
+  "defaultFile": "config",
+  "applies": "live",
+  "content": [
+    {
+      "type": "text",
+      "text": "<font color='#AAAAAA' size=13>Version: {clientState:modVersion}</font>",
+      "html": true
+    },
+    {
+      "type": "section",
+      "text": "About",
+      "content": [
+        {
+          "type": "text",
+          "text": "ROCK Emitters gives weapons with a laser or flashlight attachment a working one: the laser leaves a glowing dot where it hits and lights the surface around it, and the flashlight lights where the weapon points. It also corrects sight reticles so they line up with where the weapon aims. Changes show in the game as you make them."
+        }
+      ]
+    },
+    {
+      "type": "switcher",
+      "valueType": "bool",
+      "id": "enabled",
+      "text": "ROCK Emitters",
+      "help": "Turns ROCK Emitters on. Every other option needs it.",
+      "default": true,
+      "storage": { "path": ["Main", "Enabled"] }
+    }
+  ],
+  "pages": [
+    {
+      "pageDisplayName": "Laser",
+      "help": "The laser's color, its impact dot and the light it spills on the surface it hits.",
+      "enabledWhen": { "setting": "enabled", "equals": true },
+      "content": [
+        {
+          "type": "switcher",
+          "valueType": "bool",
+          "id": "laserEnabled",
+          "text": "Laser",
+          "help": "Shows weapon lasers, with their impact dot, spill light and debug ray.",
+          "default": true,
+          "storage": { "path": ["Main", "LaserEnabled"] }
+        },
+        {
+          "type": "dropdown",
+          "valueType": "string",
+          "text": "Laser Color",
+          "help": "The color of the laser's dot and spill light.",
+          "default": "Red",
+          "valueOptions": {
+            "options": [
+              { "value": "Red", "text": "Red" },
+              { "value": "Green", "text": "Green" },
+              { "value": "Purple", "text": "Purple" }
+            ]
+          },
+          "enabledWhen": { "setting": "laserEnabled", "equals": true },
+          "storage": { "path": ["Main", "LaserColor"] }
+        },
+        {
+          "type": "section",
+          "text": "Impact Dot",
+          "enabledWhen": { "setting": "laserEnabled", "equals": true },
+          "content": [
+            {
+              "type": "switcher",
+              "valueType": "bool",
+              "id": "dotEnabled",
+              "text": "Impact Dot",
+              "help": "Shows a glowing dot where the laser hits.",
+              "default": true,
+              "storage": { "path": ["Main", "DotEnabled"] }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Dot Size",
+              "help": "The radius of the dot, in game units (70 = 1 metre).",
+              "default": 0.55,
+              "valueOptions": { "min": 0.05, "max": 4.0, "step": 0.05 },
+              "enabledWhen": { "setting": "dotEnabled", "equals": true },
+              "storage": { "path": ["Main", "DotRadius"] }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Dot Brightness Up Close",
+              "help": "How bright the dot glows near you. Keep it at or above Dot Brightness at Distance: below it, ROCK Emitters keeps every setting as it was until you fix it.",
+              "default": 64.0,
+              "valueOptions": { "min": 1.0, "max": 128.0, "step": 1.0 },
+              "enabledWhen": { "setting": "dotEnabled", "equals": true },
+              "storage": { "path": ["Main", "DotNearEmissionScale"] }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Dot Brightness at Distance",
+              "help": "How bright the dot glows far away. Keep it at or below Dot Brightness Up Close: above it, ROCK Emitters keeps every setting as it was until you fix it.",
+              "default": 32.0,
+              "valueOptions": { "min": 1.0, "max": 128.0, "step": 1.0 },
+              "enabledWhen": { "setting": "dotEnabled", "equals": true },
+              "storage": { "path": ["Main", "DotEmissionScale"] }
+            },
+            {
+              "type": "section",
+              "text": "Advanced",
+              "isCollapsible": true,
+              "collapsed": true,
+              "enabledWhen": { "setting": "dotEnabled", "equals": true },
+              "content": [
+                {
+                  "type": "slider",
+                  "valueType": "float",
+                  "text": "Dot Surface Offset",
+                  "help": "How far the dot stands off the surface, in game units. Raise it if the dot flickers into the surface.",
+                  "default": 0.05,
+                  "valueOptions": { "min": 0.001, "max": 0.5, "step": 0.001 },
+                  "storage": { "path": ["Main", "DotSurfaceOffset"] }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "section",
+          "text": "Spill Light",
+          "enabledWhen": { "setting": "laserEnabled", "equals": true },
+          "content": [
+            {
+              "type": "switcher",
+              "valueType": "bool",
+              "id": "hitLightEnabled",
+              "text": "Spill Light",
+              "help": "Lights the surface around where the laser hits.",
+              "default": true,
+              "storage": { "path": ["Main", "HitLightEnabled"] }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Spill Light Intensity",
+              "help": "How bright the spill light is.",
+              "default": 6.0,
+              "valueOptions": { "min": 0.05, "max": 10.0, "step": 0.05 },
+              "enabledWhen": { "setting": "hitLightEnabled", "equals": true },
+              "storage": { "path": ["Main", "HitLightIntensity"] }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Spill Light Radius",
+              "help": "How far the spill light reaches, in game units (70 = 1 metre).",
+              "default": 96.0,
+              "valueOptions": { "min": 1.0, "max": 512.0, "step": 1.0 },
+              "enabledWhen": { "setting": "hitLightEnabled", "equals": true },
+              "storage": { "path": ["Main", "HitLightRadius"] }
+            },
+            {
+              "type": "section",
+              "text": "Advanced",
+              "isCollapsible": true,
+              "collapsed": true,
+              "enabledWhen": { "setting": "hitLightEnabled", "equals": true },
+              "content": [
+                {
+                  "type": "slider",
+                  "valueType": "float",
+                  "text": "Spill Light Surface Offset",
+                  "help": "How far the spill light stands off the surface, in game units.",
+                  "default": 0.75,
+                  "valueOptions": { "min": 0.05, "max": 4.0, "step": 0.05 },
+                  "storage": { "path": ["Main", "HitLightSurfaceOffset"] }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Weapon Attachments",
+      "help": "Which weapons have a laser or flashlight, how you switch them, and the flashlight's brightness.",
+      "enabledWhen": { "setting": "enabled", "equals": true },
+      "content": [
+        {
+          "type": "switcher",
+          "valueType": "bool",
+          "id": "weaponEmitterControl",
+          "text": "Attachments Control Emitters",
+          "help": "On: only weapons with a laser or flashlight attachment have one, and the trigger of your support hand on the weapon cycles Off, Laser and Flashlight. Off: every weapon shows the laser all the time, as a test.",
+          "default": true,
+          "storage": { "path": ["Main", "WeaponEmitterControl"] }
+        },
+        {
+          "type": "section",
+          "text": "Flashlight",
+          "enabledWhen": { "setting": "weaponEmitterControl", "equals": true },
+          "content": [
+            {
+              "type": "switcher",
+              "valueType": "bool",
+              "id": "flashlightEnabled",
+              "text": "Weapon Flashlight",
+              "help": "Lets a flashlight attachment light where the weapon points.",
+              "default": true,
+              "storage": { "path": ["Main", "FlashlightEnabled"] }
+            },
+            {
+              "type": "slider",
+              "valueType": "float",
+              "text": "Flashlight Intensity",
+              "help": "How bright the weapon flashlight is.",
+              "default": 1.8,
+              "valueOptions": { "min": 0.1, "max": 20.0, "step": 0.05 },
+              "enabledWhen": { "setting": "flashlightEnabled", "equals": true },
+              "storage": { "path": ["Main", "FlashlightIntensity"] }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Sights",
+      "help": "Sight reticles that line up with the weapon's aim, and their visibility.",
+      "enabledWhen": { "setting": "enabled", "equals": true },
+      "content": [
+        {
+          "type": "switcher",
+          "valueType": "bool",
+          "id": "correctedReticles",
+          "text": "Corrected Sights",
+          "help": "Corrects sight reticles for aim and parallax, so they mark where the weapon points. Off: the game's own sight reticles.",
+          "default": true,
+          "storage": { "path": ["Main", "CorrectedReticles"] }
+        },
+        {
+          "type": "switcher",
+          "valueType": "bool",
+          "id": "reticleVisibilityAssist",
+          "text": "Reticle Visibility Assist",
+          "help": "Lights faint sight artwork and brings back aim marks that are missing or too small to see.",
+          "default": true,
+          "enabledWhen": { "setting": "correctedReticles", "equals": true },
+          "storage": { "path": ["Main", "ReticleVisibilityAssist"] }
+        },
+        {
+          "type": "slider",
+          "valueType": "float",
+          "text": "Reticle Brightness",
+          "help": "How bright the corrected sight artwork is while Reticle Visibility Assist is on.",
+          "default": 2.0,
+          "valueOptions": { "min": 0.25, "max": 16.0, "step": 0.05 },
+          "enabledWhen": {
+            "all": [
+              { "setting": "correctedReticles", "equals": true },
+              { "setting": "reticleVisibilityAssist", "equals": true }
+            ]
+          },
+          "storage": { "path": ["Main", "ReticleBrightness"] }
+        }
+      ]
+    },
+    {
+      "pageDisplayName": "Diagnostics",
+      "help": "Debug drawing and extra logs, for finding a problem. Leave them off for normal play.",
+      "enabledWhen": { "setting": "enabled", "equals": true },
+      "content": [
+        {
+          "type": "text",
+          "text": "These options help find a problem. The logs go to ROCK_Emitters.log and can cost frame time."
+        },
+        {
+          "type": "switcher",
+          "valueType": "bool",
+          "text": "Laser Debug Ray",
+          "help": "Draws the laser's ray, its hit point and the surface direction. Needs RPS UI Framework and the Laser option.",
+          "default": false,
+          "enabledWhen": { "setting": "laserEnabled", "equals": true },
+          "storage": { "path": ["Main", "DebugVisualizer"] }
+        },
+        {
+          "type": "switcher",
+          "valueType": "bool",
+          "text": "Sight Stereo Diagnostics",
+          "help": "Logs how each eye sees the corrected sight reticles.",
+          "default": false,
+          "storage": { "path": ["Main", "StereoDiagnostics"] }
+        },
+        {
+          "type": "switcher",
+          "valueType": "bool",
+          "text": "Render Pass Trace",
+          "help": "Crash research: logs which code frees a render pass while the render thread still draws the frame.",
+          "default": false,
+          "storage": { "path": ["Main", "RenderPassTrace"] }
+        }
+      ]
+    }
+  ]
+}

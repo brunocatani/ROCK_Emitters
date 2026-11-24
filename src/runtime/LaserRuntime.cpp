@@ -98,13 +98,7 @@ namespace rock_emitters
         }
 
         _configThread = std::jthread(
-            [this](const std::stop_token stopToken) {
-                _config.initialize();
-                while (!stopToken.stop_requested()) {
-                    _config.poll();
-                    std::this_thread::sleep_for(250ms);
-                }
-            });
+            [this](const std::stop_token stopToken) { _config.run(stopToken); });
         _configStarted = true;
     }
 

@@ -1,5 +1,6 @@
 #include "PCH.h"
 
+#include "mods-config/ModsConfigClient.h"
 #include "runtime/LaserRuntime.h"
 #include "runtime/RenderPassLifetimeTrace.h"
 #include "support/CrashCapture.h"
@@ -59,6 +60,9 @@ namespace
         try {
             if (message->type == F4SE::MessagingInterface::kGameDataReady)
                 rock_emitters::LaserRuntime::get().preloadAssets();
+            // Mods Config's DLL is loaded by kPostLoad.
+            if (message->type == F4SE::MessagingInterface::kPostLoad)
+                rock_emitters::mods_config_client::connect();
             switch (message->type) {
             case F4SE::MessagingInterface::kPostLoad:
             case F4SE::MessagingInterface::kPostPostLoad:

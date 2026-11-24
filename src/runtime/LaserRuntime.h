@@ -23,6 +23,8 @@ namespace rock_emitters
         void start();
         void preloadAssets() noexcept { _weaponLight.preloadFlashlightTexture(); }
         void requestSessionReset() noexcept;
+        // The settings, for Mods Config's live preview (main thread).
+        [[nodiscard]] EmitterConfig& config() noexcept { return _config; }
 
     private:
         using DebugLines = std::array<rpsui::api::world_draw::Line, 5>;

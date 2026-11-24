@@ -3,6 +3,7 @@
 // so the tests use it as the plugin does.
 #include "runtime/EmitterConfig.h"
 
+#include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
@@ -14,7 +15,7 @@ namespace rock_emitters
     namespace
     {
         namespace settings = RPS::Settings;
-        constexpr std::string_view kTable = "Main";
+        constexpr std::string_view kTable = EmitterConfig::kTable;
 
         enum class Kind
         {
@@ -156,7 +157,19 @@ namespace rock_emitters
             definitions(), settings::LegacyIni{ { directory / "ROCK_Emitters.ini" }, legacy.keys });
     }
 
+    bool EmitterConfig::isOption(const std::string_view key) noexcept
+    {
+        return std::ranges::any_of(kOptions, [key](const Option& option) { return key == option.key; });
+    }
+
     std::optional<EmitterSettings> EmitterConfig::fromStore(const RPS::Settings::Store& store, std::string& error) noexcept
+    {
+        static const PreviewValues none;
+        return fromStore(store, none, error);
+    }
+
+    std::optional<EmitterSettings> EmitterConfig::fromStore(const RPS::Settings::Store& store, const PreviewValues& previews,
+        std::string& error) noexcept
     {
         try {
             EmitterSettings result{};
@@ -166,7 +179,8 @@ namespace rock_emitters
                     error = std::format("{} is not declared", option.key);
                     return std::nullopt;
                 }
-                const auto& value = setting->value;
+                const auto preview = previews.find(std::string_view(option.key));
+                const std::string_view value = preview != previews.end() ? preview->second : setting->value;
                 switch (option.kind) {
                 case Kind::Toggle:
                     result.*option.toggle = value == "true";

@@ -4,6 +4,8 @@
 
 #include <ShlObj.h>
 
+#include <utility>
+
 
 namespace rock_emitters
 {
@@ -144,7 +146,98 @@ namespace rock_emitters
         _settingsRevision.fetch_add(1, std::memory_order_release);
     }
 
-    void EmitterConfig::reload(const bool initialLoad, const FileStamp& stamp) noexcept
+    void EmitterConfig::publishActive() noexcept
+    {
+        if (_previews.empty() || !_store) {
+            publish(_fileSettings.value_or(EmitterSettings{}));
+            return;
+        }
+        std::string error;
+        const auto previewed = fromStore(*_store, _previews, error);
+        if (!previewed) {
+            logger::warn("ROCK Emitters preview rejected; keeping the values in use ({}).", error);
+            return;
+        }
+        publish(*previewed);
+    }
+
+    bool EmitterConfig::takePendingWork(bool& reloadRequested) noexcept
+    {
+        try {
+            const auto before = _previews.size();
+            {
+                // The log below stays outside the lock, which the main thread takes.
+                std::scoped_lock lock(_previewMutex);
+                reloadRequested = std::exchange(_pending.reloadRequested, false);
+                if (!_pending.previewsChanged) {
+                    return false;
+                }
+                _pending.previewsChanged = false;
+                _previews = _pending.previews;
+            }
+            if (before == 0 && !_previews.empty()) {
+                logger::info("ROCK Emitters config: previewing unsaved values from Mods Config.");
+            } else if (before != 0 && _previews.empty()) {
+                logger::info("ROCK Emitters config: previews ended.");
+            }
+            return true;
+        } catch (const std::exception& error) {
+            logger::warn("ROCK Emitters could not take the Mods Config previews: {}.", error.what());
+            return false;
+        }
+    }
+
+    bool EmitterConfig::setPreviewValue(const std::string_view key, const std::string_view value)
+    {
+        if (!isOption(key)) {
+            return false;
+        }
+        {
+            std::scoped_lock lock(_previewMutex);
+            _pending.previews.insert_or_assign(std::string(key), std::string(value));
+            _pending.previewsChanged = true;
+        }
+        _wake.notify_one();
+        return true;
+    }
+
+    void EmitterConfig::discardPreviewValue(const std::string_view key)
+    {
+        {
+            std::scoped_lock lock(_previewMutex);
+            const auto found = _pending.previews.find(key);
+            if (found == _pending.previews.end()) {
+                return;
+            }
+            _pending.previews.erase(found);
+            _pending.previewsChanged = true;
+        }
+        _wake.notify_one();
+    }
+
+    void EmitterConfig::clearPreviewValues()
+    {
+        {
+            std::scoped_lock lock(_previewMutex);
+            if (_pending.previews.empty()) {
+                return;
+            }
+            _pending.previews.clear();
+            _pending.previewsChanged = true;
+        }
+        _wake.notify_one();
+    }
+
+    void EmitterConfig::requestImmediateReload()
+    {
+        {
+            std::scoped_lock lock(_previewMutex);
+            _pending.reloadRequested = true;
+        }
+        _wake.notify_one();
+    }
+
+    bool EmitterConfig::reload(const bool initialLoad, const FileStamp& stamp) noexcept
     {
         _observedStamp = stamp;
         std::string error;
@@ -170,10 +263,11 @@ namespace rock_emitters
         if (!parsed) {
             logger::warn("ROCK Emitters config {} rejected; retaining the last valid setting ({}).",
                 initialLoad ? "load" : "reload", error);
-            return;
+            return false;
         }
 
-        publish(*parsed);
+        _fileSettings = parsed;
+        publishActive();
         logger::info("Laser appearance color={} spillRadius={:.2f} intensity={:.2f} emissionNear={:.2f} emissionFar={:.2f}",
             laser_appearance::name(parsed->laserColor), parsed->hitLightRadiusGame, parsed->hitLightIntensity,
             parsed->dotNearEmissionScale, parsed->dotEmissionScale);
@@ -188,6 +282,7 @@ namespace rock_emitters
             parsed->hitLightEnabled, parsed->debugVisualizer, parsed->correctedReticles, parsed->reticleVisibilityAssist,
             parsed->reticleBrightness, parsed->dotRadiusGame, parsed->dotEmissionScale, parsed->dotNearEmissionScale,
             parsed->dotSurfaceOffsetGame, parsed->hitLightIntensity, parsed->hitLightSurfaceOffsetGame);
+        return true;
     }
 
     void EmitterConfig::initialize() noexcept
@@ -213,7 +308,7 @@ namespace rock_emitters
             return;
         }
         // The startup load creates the file when missing and migrates the INI.
-        reload(true, captureStamp(_path).value_or(FileStamp{}));
+        (void)reload(true, captureStamp(_path).value_or(FileStamp{}));
     }
 
     void EmitterConfig::poll() noexcept
@@ -221,10 +316,12 @@ namespace rock_emitters
         if (!_initialized) {
             initialize();
         }
-        if (_path.empty()) {
+        if (!_store) {
             return;
         }
 
+        bool reloadRequested = false;
+        const bool previewsChanged = takePendingWork(reloadRequested);
         const auto stamp = captureStamp(_path);
         if (!stamp) {
             _observedStamp.reset();
@@ -232,11 +329,25 @@ namespace rock_emitters
                 logger::warn("ROCK Emitters cannot stat ROCK_Emitters.toml; retaining the last valid setting.");
                 _missingFileLogged = true;
             }
-            return;
+        } else if (reloadRequested || !_observedStamp || *stamp != *_observedStamp) {
+            // A reload that is taken publishes with the current previews over the new values.
+            if (reload(false, *stamp)) {
+                return;
+            }
         }
-        if (_observedStamp && *stamp == *_observedStamp) {
-            return;
+        if (previewsChanged) {
+            publishActive();
         }
-        reload(false, *stamp);
+    }
+
+    void EmitterConfig::run(const std::stop_token stopToken)
+    {
+        initialize();
+        while (!stopToken.stop_requested()) {
+            poll();
+            std::unique_lock lock(_previewMutex);
+            (void)_wake.wait_for(lock, stopToken, 250ms,
+                [this] { return _pending.previewsChanged || _pending.reloadRequested; });
+        }
     }
 }

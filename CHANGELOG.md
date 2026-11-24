@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- A settings page in Mods Config FO4 VR with every option of
+  `ROCK_Emitters.toml`. Each change shows in the game as it is made, before
+  Save; Discard or closing the menu puts the file's values back.
+
 ## 0.7.4
 
 First release.

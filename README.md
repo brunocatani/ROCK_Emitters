@@ -38,6 +38,7 @@ ROCK Emitters has no release yet. This README describes current source.
 
 - Fallout 4 VR `1.2.72.0` and [F4SEVR](https://f4se.silverlock.org/). The plugin refuses any other game version.
 - [ROCK](https://github.com/brunocatani/ROCK) 1.0 with its requirements. Without ROCK, or with a ROCK older than the one this build was made for, the addon stays off and the game keeps running.
+- Optional: Mods Config FO4 VR, the in-game settings menu, to change the settings in the headset.
 - Optional: [RPS UI Framework](https://github.com/brunocatani/RPS_UI_Framework), only for the laser's debug ray.
 
 ### Files
@@ -47,6 +48,7 @@ A mod manager installs these into `Data`:
 ```text
 F4SE/Plugins/ROCK_Emitters.dll
 Textures/ROCK_Emitters/WeaponFlashlight.dds
+ModsConfigFO4/Config/ROCK_Emitters/spec.json
 ROCK_Emitters/third-party/
 ```
 
@@ -58,6 +60,8 @@ ROCK_Emitters/third-party/
 When another mod holds your support hand on a weapon part (a charging handle, a slide), the trigger belongs to that mod until the hand lets go.
 
 ## Configuration
+
+With Mods Config FO4 VR installed, ROCK Emitters has its own page in that menu, with every option below. The game keeps running while the menu is open, and each change shows on your weapon as you make it, so you can tune the dot's size and brightness by eye. Save writes the settings file; Discard, or closing the menu without saving, puts back the values the file has.
 
 The settings file is in your Windows Documents folder:
 
@@ -148,20 +152,21 @@ cmake --build build-fast --config Release --target build_tests
 ctest --test-dir build-fast -C Release --output-on-failure
 ```
 
-They cover the settings file and its example, the muzzle ray and laser dot rules, reticle qualification and projection, the trigger's mode cycle and part naming, the ROCK connection and the crash capture helper.
+They cover the settings file and its example, the Mods Config page against the options the mod reads (each option on the page with the mod's default, and slider ends the mod accepts), the muzzle ray and laser dot rules, reticle qualification and projection, the trigger's mode cycle and part naming, the ROCK connection and the crash capture helper.
 
 ### Source layout
 
 | Path | Contents |
 | --- | --- |
 | [data/config](data/config/) | Example settings file, a reference only |
-| [data/mod](data/mod/) | Files installed with the plugin: the flashlight texture and third-party notices |
+| [data/mod](data/mod/) | Files installed with the plugin: the Mods Config page (`ModsConfigFO4/Config/ROCK_Emitters/spec.json`), the flashlight texture and third-party notices |
 | `src/ROCKEmittersMain.cpp` | F4SE Query and Load |
 | `src/runtime/LaserRuntime.cpp`, `src/runtime/RockConnection.h` | The ROCK connection, the per-weapon muzzle ray and the trigger |
 | `src/runtime/WeaponEmitterScene.cpp`, `src/runtime/WeaponEmitterPolicy.h` | Finding a weapon's laser and flashlight parts and hiding their own effects |
 | `src/runtime/LaserDotScene.cpp`, `src/runtime/LaserHitLightScene.cpp` | The dot, its light and the flashlight |
 | `src/runtime/ReticleRenderer.cpp`, `src/runtime/ReticleQualification.cpp`, `src/runtime/ReticlePolicy.cpp` | Finding a sight's reticle and glass, and redrawing the reticle |
-| `src/runtime/EmitterConfig.cpp`, `src/runtime/EmitterSettingsFile.cpp` | The settings file |
+| `src/runtime/EmitterConfig.cpp`, `src/runtime/EmitterSettingsFile.cpp` | The settings file, and the preview values laid over it while the Mods Config page is edited |
+| `src/mods-config` | The client of Mods Config FO4 VR's native API; `ModsConfigFO4Api.h` is Mods Config's own header, copied as is |
 | `src/support` | Logging and the crash capture helper |
 | [tests](tests/) | Tests |
 
