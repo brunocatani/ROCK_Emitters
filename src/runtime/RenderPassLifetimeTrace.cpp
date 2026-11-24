@@ -19,9 +19,13 @@ namespace rock_emitters::render_pass_trace
 {
     namespace
     {
-        // FO4VR 1.2.72 raw disassembly. 0x2890610 returns one BSRenderPass to
-        // its TLockingUserPool<88>: mov rdx,rcx; mov rcx,[pool]; jmp 0x1DD7E20.
-        // These seven E8 calls are all of its callers.
+        // FO4VR 1.2.72 raw disassembly. BSRenderPass objects live in the
+        // TLockingUserPool<88> at [0x689ACD0] (built by 0x2890630).
+        // 0x28905C0 takes one (mov rcx,[pool]; call 0x1DD77C0) and 0x2890610
+        // returns one (mov rdx,rcx; mov rcx,[pool]; jmp 0x1DD7E20). The seven
+        // E8 calls of each below are all of their callers.
+        constexpr std::uintptr_t kTakePass = 0x28905C0;
+        constexpr std::array<std::uint8_t, 10> kTakePrologue{ 0x48, 0x89, 0x5C, 0x24, 0x08, 0x57, 0x48, 0x83, 0xEC, 0x20 };
         constexpr std::uintptr_t kReleasePass = 0x2890610;
         constexpr std::array<std::uint8_t, 6> kReleasePrologue{ 0x48, 0x8B, 0xD1, 0x48, 0x8B, 0x0D };
         struct Site
@@ -29,7 +33,7 @@ namespace rock_emitters::render_pass_trace
             std::uintptr_t rva;
             const char* caller;
         };
-        constexpr std::array<Site, 7> kSites{ {
+        constexpr std::array<Site, 7> kReleaseSites{ {
             { 0x278E414, "RenderPassArray::Clear 0x278E3E0" },
             { 0x278E494, "0x278E450" },
             { 0x2790C31, "0x2790C31" },
@@ -38,6 +42,7 @@ namespace rock_emitters::render_pass_trace
             { 0x2826976, "0x2826950" },
             { 0x28D8896, "0x28D8870" },
         } };
+        constexpr std::array<std::uintptr_t, 7> kTakeSites{ 0x278E56D, 0x279ED95, 0x279EE68, 0x279F0A0, 0x27A4E3C, 0x28268A4, 0x28277A7 };
 
         // The submission thread drains its queue inside the renderer lock:
         // 0x28C9830 lea rcx,[renderer]; 0x28C9837 call 0x1D8D7D0, which is
@@ -63,9 +68,9 @@ namespace rock_emitters::render_pass_trace
         constexpr std::size_t kFrames = 20;
         constexpr std::size_t kKeyFrames = 6;
         constexpr std::size_t kSignatures = 256;
-        // The native UI rebuild alone releases about 8000 passes a second in
-        // the render phase; every one is keyed, so a rare caller is never lost.
-        constexpr std::uint32_t kCapturesPerReport = 200000;
+        constexpr std::uint32_t kNoSignature = 0xFFFF'FFFF;
+        constexpr std::size_t kFreedSlots = 1u << 14;
+        constexpr std::size_t kFreedProbe = 8;
         constexpr std::uint64_t kReportMilliseconds = 5000;
 
         // Which thread holds the renderer lock when a pass is released.
@@ -75,7 +80,7 @@ namespace rock_emitters::render_pass_trace
             RenderMain,  // the main thread's render phase, released by the main thread
             RenderOther, // the main thread's render phase, released by another thread
             ReplayOwn,   // replay, released by the submission thread itself
-            ReplayOther, // replay, released by another thread: the pass can be drawn freed
+            ReplayOther, // replay, released by another thread
             Unknown,     // a third thread holds the lock
             Count,
         };
@@ -84,7 +89,8 @@ namespace rock_emitters::render_pass_trace
         };
 
         // Written once by install() before the first hook is written.
-        constinit std::array<std::uintptr_t, kSites.size()> originals{};
+        constinit std::array<std::uintptr_t, kReleaseSites.size()> releaseOriginals{};
+        constinit std::array<std::uintptr_t, kTakeSites.size()> takeOriginals{};
         constinit std::atomic_bool traceEnabled{ false };
 
         struct PassSample
@@ -98,18 +104,31 @@ namespace rock_emitters::render_pass_trace
         {
             std::size_t site{};
             Phase phase{};
+            DWORD thread{};
             std::array<std::uintptr_t, kKeyFrames> key{};
             std::size_t keyCount{};
             std::array<std::uintptr_t, kFrames> frames{};
             std::size_t frameCount{};
+            PassSample firstPass{};
+            std::uintptr_t firstPassAddress{};
             std::uint64_t count{};
             std::uint64_t reported{};
             bool logged{};
+            bool replayLogged{};
         };
 
-        // Thread model: the hooks run on every thread that releases a pass
-        // (main, job and submission threads). Counters are atomics; only a
-        // captured release takes the mutex. report() runs on ROCK's frame thread.
+        // A released pass, kept until the pool hands the address out again.
+        struct FreedSlot
+        {
+            std::atomic_uintptr_t pass{};
+            std::atomic_uint32_t signature{ kNoSignature };
+            std::atomic_uint32_t tick{};
+        };
+
+        // Thread model: the hooks run on every thread that takes or releases a
+        // pass (main, job and submission threads). Counters and the freed set
+        // are atomics; signatures are guarded by the mutex. report() runs on
+        // ROCK's frame thread, checkReplay() on the replaying thread.
         struct State
         {
             const RTL_CRITICAL_SECTION* rendererLock{};
@@ -118,13 +137,16 @@ namespace rock_emitters::render_pass_trace
             std::atomic_bool installed{};
             std::atomic<DWORD> submissionThreadId{};
             std::array<std::atomic_uint64_t, static_cast<std::size_t>(Phase::Count)> released{};
-            std::atomic_uint64_t dropped{};
-            std::atomic_uint32_t captureBudget{ kCapturesPerReport };
+            std::atomic_uint64_t replayedFreed{};
+            std::atomic_uint64_t failures{};
+            std::atomic_bool untrackedLogged{};
+            std::array<FreedSlot, kFreedSlots> freed{};
             std::mutex mutex;
             std::array<Signature, kSignatures> signatures{};
             std::size_t signatureCount{};
             std::uint64_t overflow{};
             std::uint64_t lastReport{};
+            std::uint64_t reportedReplayed{};
             std::array<std::uint64_t, static_cast<std::size_t>(Phase::Count)> reported{};
         };
 
@@ -148,6 +170,59 @@ namespace rock_emitters::render_pass_trace
                 s.submissionThreadId.store(id, std::memory_order_relaxed);
             }
             return id;
+        }
+
+        [[nodiscard]] std::size_t freedHome(std::uintptr_t pass) noexcept
+        {
+            return static_cast<std::size_t>(((pass >> 4) * 0x9E3779B97F4A7C15ull) >> (64 - 14));
+        }
+
+        void rememberFreed(State& s, std::uintptr_t pass, std::uint32_t signature) noexcept
+        {
+            const auto home = freedHome(pass);
+            const auto tick = static_cast<std::uint32_t>(GetTickCount64());
+            // A full probe run overwrites the home slot: the oldest release
+            // there is the least likely to be replayed.
+            FreedSlot* target = &s.freed[home];
+            for (std::size_t i = 0; i < kFreedProbe; ++i) {
+                auto& slot = s.freed[(home + i) & (kFreedSlots - 1)];
+                auto current = slot.pass.load(std::memory_order_relaxed);
+                if (current == pass) {
+                    target = &slot;
+                    break;
+                }
+                if (!current && slot.pass.compare_exchange_strong(current, pass, std::memory_order_relaxed)) {
+                    target = &slot;
+                    break;
+                }
+            }
+            target->signature.store(signature, std::memory_order_relaxed);
+            target->tick.store(tick, std::memory_order_relaxed);
+            target->pass.store(pass, std::memory_order_release);
+        }
+
+        void forgetFreed(State& s, std::uintptr_t pass) noexcept
+        {
+            const auto home = freedHome(pass);
+            for (std::size_t i = 0; i < kFreedProbe; ++i) {
+                auto& slot = s.freed[(home + i) & (kFreedSlots - 1)];
+                auto current = pass;
+                if (slot.pass.compare_exchange_strong(current, 0, std::memory_order_relaxed)) {
+                    return;
+                }
+            }
+        }
+
+        [[nodiscard]] const FreedSlot* findFreed(const State& s, std::uintptr_t pass) noexcept
+        {
+            const auto home = freedHome(pass);
+            for (std::size_t i = 0; i < kFreedProbe; ++i) {
+                const auto& slot = s.freed[(home + i) & (kFreedSlots - 1)];
+                if (slot.pass.load(std::memory_order_acquire) == pass) {
+                    return &slot;
+                }
+            }
+            return nullptr;
         }
 
         // The pass may already be partly torn down by its owner; every read
@@ -197,19 +272,30 @@ namespace rock_emitters::render_pass_trace
             return { std::format("{}+0x{:X}", name, address - reinterpret_cast<std::uintptr_t>(module)), plugin };
         }
 
-        void logSignature(std::size_t index, const Signature& signature, const std::string& stack, const PassSample& pass,
-            std::uintptr_t passAddress, DWORD thread, DWORD mainThread)
+        [[nodiscard]] std::string stackText(const Signature& signature, bool* plugin = nullptr)
         {
-            logger::warn("Render pass release #{} phase={} site=0x{:X} ({}) thread={}{} pass=0x{:X} shader={} geometry=0x{:X} '{}' stack: {}",
-                index, kPhaseNames[static_cast<std::size_t>(signature.phase)], kSites[signature.site].rva, kSites[signature.site].caller,
-                thread, thread == mainThread ? " (main)" : "", passAddress,
-                pass.shaderVtable ? where(pass.shaderVtable).text : std::string("none"), pass.geometry, pass.name.data(), stack);
+            std::string text;
+            for (std::size_t f = 0; f < signature.frameCount; ++f) {
+                auto location = where(signature.frames[f]);
+                if (plugin) {
+                    *plugin = *plugin || location.plugin;
+                }
+                text += f ? " < " : "";
+                text += location.text;
+            }
+            return text;
         }
 
-        // The first kKeyFrames frames identify a caller; the full stack is
-        // captured only for a caller not seen before.
-        void record(State& s, std::size_t site, Phase phase, const std::array<void*, kKeyFrames>& key, std::size_t keyCount,
-            void* pass, DWORD thread)
+        [[nodiscard]] std::string passText(const PassSample& pass, std::uintptr_t address)
+        {
+            return std::format("pass=0x{:X} shader={} geometry=0x{:X} '{}'", address,
+                pass.shaderVtable ? where(pass.shaderVtable).text : std::string("none"), pass.geometry, pass.name.data());
+        }
+
+        // The first kKeyFrames frames identify a caller; the full stack and
+        // the first pass are captured only for a caller not seen before.
+        [[nodiscard]] std::uint32_t record(State& s, std::size_t site, Phase phase, const std::array<void*, kKeyFrames>& key,
+            std::size_t keyCount, void* pass, DWORD thread)
         {
             std::size_t index{};
             Signature fresh{};
@@ -226,12 +312,12 @@ namespace rock_emitters::render_pass_trace
                     }
                     if (same) {
                         ++existing.count;
-                        return;
+                        return static_cast<std::uint32_t>(i);
                     }
                 }
                 if (s.signatureCount == s.signatures.size()) {
                     ++s.overflow;
-                    return;
+                    return kNoSignature;
                 }
                 std::array<void*, kFrames> frames{};
                 // Frames 0-2 are record, observe and the hook.
@@ -240,6 +326,7 @@ namespace rock_emitters::render_pass_trace
                 auto& added = s.signatures[index];
                 added.site = site;
                 added.phase = phase;
+                added.thread = thread;
                 added.keyCount = keyCount;
                 for (std::size_t f = 0; f < keyCount; ++f) {
                     added.key[f] = reinterpret_cast<std::uintptr_t>(key[f]);
@@ -248,30 +335,26 @@ namespace rock_emitters::render_pass_trace
                 for (std::size_t f = 0; f < frameCount; ++f) {
                     added.frames[f] = reinterpret_cast<std::uintptr_t>(frames[f]);
                 }
+                readPass(pass, added.firstPass);
+                added.firstPassAddress = reinterpret_cast<std::uintptr_t>(pass);
                 added.count = 1;
                 added.reported = 1;
                 fresh = added;
             }
-            // New signature: log it when a plugin is on the stack, or when a
+            // A new caller is logged when a plugin is on its stack or when a
             // thread other than the lock owner releases a pass mid-frame.
-            std::string stack;
             bool plugin{};
-            for (std::size_t f = 0; f < fresh.frameCount; ++f) {
-                auto location = where(fresh.frames[f]);
-                plugin = plugin || location.plugin;
-                stack += f ? " < " : "";
-                stack += location.text;
+            const auto stack = stackText(fresh, &plugin);
+            if (plugin || phase == Phase::ReplayOther || phase == Phase::RenderOther || phase == Phase::Unknown) {
+                {
+                    std::scoped_lock lock(s.mutex);
+                    s.signatures[index].logged = true;
+                }
+                logger::warn("Render pass release #{} phase={} site=0x{:X} ({}) thread={}{} {} stack: {}", index,
+                    kPhaseNames[static_cast<std::size_t>(phase)], kReleaseSites[site].rva, kReleaseSites[site].caller, thread,
+                    thread == s.mainThread ? " (main)" : "", passText(fresh.firstPass, fresh.firstPassAddress), stack);
             }
-            if (!plugin && phase != Phase::ReplayOther && phase != Phase::RenderOther && phase != Phase::Unknown) {
-                return;
-            }
-            PassSample sample{};
-            readPass(pass, sample);
-            {
-                std::scoped_lock lock(s.mutex);
-                s.signatures[index].logged = true;
-            }
-            logSignature(index, fresh, stack, sample, reinterpret_cast<std::uintptr_t>(pass), thread, s.mainThread);
+            return static_cast<std::uint32_t>(index);
         }
 
         void observe(std::size_t site, void* pass) noexcept
@@ -289,42 +372,47 @@ namespace rock_emitters::render_pass_trace
                 phase = self == owner ? Phase::ReplayOwn : Phase::ReplayOther;
             }
             s.released[static_cast<std::size_t>(phase)].fetch_add(1, std::memory_order_relaxed);
-            // Update-phase releases cannot touch a frame in flight.
-            if (phase == Phase::Update) {
-                return;
-            }
-            auto budget = s.captureBudget.load(std::memory_order_relaxed);
-            do {
-                if (!budget) {
-                    s.dropped.fetch_add(1, std::memory_order_relaxed);
-                    return;
-                }
-            } while (!s.captureBudget.compare_exchange_weak(budget, budget - 1, std::memory_order_relaxed));
             std::array<void*, kKeyFrames> key{};
             // Frame 0 is this probe; frame 1 the hook; frame 2 the native releaser.
             const auto captured = RtlCaptureStackBackTrace(2, static_cast<DWORD>(key.size()), key.data(), nullptr);
             try {
-                record(s, site, phase, key, captured, pass, self);
+                rememberFreed(s, reinterpret_cast<std::uintptr_t>(pass), record(s, site, phase, key, captured, pass, self));
             } catch (...) {
-                s.dropped.fetch_add(1, std::memory_order_relaxed);
+                s.failures.fetch_add(1, std::memory_order_relaxed);
             }
         }
 
         template <std::size_t I>
         void releaseHook(void* pass) noexcept
         {
-            if (traceEnabled.load(std::memory_order_relaxed)) {
+            if (pass && traceEnabled.load(std::memory_order_relaxed)) {
                 observe(I, pass);
             }
-            reinterpret_cast<void (*)(void*)>(originals[I])(pass);
+            reinterpret_cast<void (*)(void*)>(releaseOriginals[I])(pass);
+        }
+
+        template <std::size_t I>
+        void* takeHook() noexcept
+        {
+            auto* pass = reinterpret_cast<void* (*)()>(takeOriginals[I])();
+            if (pass && traceEnabled.load(std::memory_order_relaxed)) {
+                forgetFreed(state(), reinterpret_cast<std::uintptr_t>(pass));
+            }
+            return pass;
         }
 
         template <std::size_t... I>
-        constexpr auto makeHooks(std::index_sequence<I...>)
+        constexpr auto makeReleaseHooks(std::index_sequence<I...>)
         {
             return std::array<void (*)(void*) noexcept, sizeof...(I)>{ &releaseHook<I>... };
         }
-        constexpr auto kHooks = makeHooks(std::make_index_sequence<kSites.size()>{});
+        template <std::size_t... I>
+        constexpr auto makeTakeHooks(std::index_sequence<I...>)
+        {
+            return std::array<void* (*)() noexcept, sizeof...(I)>{ &takeHook<I>... };
+        }
+        constexpr auto kReleaseHooks = makeReleaseHooks(std::make_index_sequence<kReleaseSites.size()>{});
+        constexpr auto kTakeHooks = makeTakeHooks(std::make_index_sequence<kTakeSites.size()>{});
     }
 
     void install() noexcept
@@ -371,18 +459,23 @@ namespace rock_emitters::render_pass_trace
             (void)matches(kThreadIdWrite, std::array<std::uint8_t, 4>{ 0x48, 0x8D, 0x47, 0x40 });
             (void)matches(kThreadIdClear, std::array<std::uint8_t, 4>{ 0x48, 0x89, 0x43, 0x40 });
             (void)matches(kReleasePass, kReleasePrologue);
-            std::array<RPS::Runtime::HookChain::Resolved, kSites.size()> resolved{};
-            for (std::size_t i = 0; i < kSites.size(); ++i) {
-                resolved[i] = RPS::Runtime::HookChain::resolveCall(base + kSites[i].rva, base + kReleasePass);
-                if (!resolved[i]) {
-                    logger::error("Render pass trace: release call 0x{:X} is not a call to 0x{:X} or a chainable detour.",
-                        kSites[i].rva, kReleasePass);
-                    valid = false;
-                } else if (resolved[i].foreign()) {
-                    logger::info("Render pass trace: release call 0x{:X} is hooked by {}; the probe calls through it.",
-                        kSites[i].rva, resolved[i].owner);
+            (void)matches(kTakePass, kTakePrologue);
+            const auto resolveAll = [&](const auto& sites, std::uintptr_t target, auto rvaOf) {
+                std::array<RPS::Runtime::HookChain::Resolved, 7> resolved{};
+                for (std::size_t i = 0; i < sites.size(); ++i) {
+                    const auto rva = rvaOf(sites[i]);
+                    resolved[i] = RPS::Runtime::HookChain::resolveCall(base + rva, base + target);
+                    if (!resolved[i]) {
+                        logger::error("Render pass trace: 0x{:X} is not a call to 0x{:X} or a chainable detour.", rva, target);
+                        valid = false;
+                    } else if (resolved[i].foreign()) {
+                        logger::info("Render pass trace: call 0x{:X} is hooked by {}; the probe calls through it.", rva, resolved[i].owner);
+                    }
                 }
-            }
+                return resolved;
+            };
+            const auto releases = resolveAll(kReleaseSites, kReleasePass, [](const Site& site) { return site.rva; });
+            const auto takes = resolveAll(kTakeSites, kTakePass, [](std::uintptr_t rva) { return rva; });
             if (!valid) {
                 logger::error("Render pass trace unavailable: FO4VR native layout mismatch.");
                 return;
@@ -391,15 +484,22 @@ namespace rock_emitters::render_pass_trace
             s.submissionThread = reinterpret_cast<std::byte* const*>(slot);
             // F4SE runs plugin Load on the main thread.
             s.mainThread = GetCurrentThreadId();
-            for (std::size_t i = 0; i < kSites.size(); ++i) {
-                originals[i] = resolved[i].callee;
+            for (std::size_t i = 0; i < kReleaseSites.size(); ++i) {
+                releaseOriginals[i] = releases[i].callee;
+            }
+            for (std::size_t i = 0; i < kTakeSites.size(); ++i) {
+                takeOriginals[i] = takes[i].callee;
             }
             auto& trampoline = F4SE::GetTrampoline();
-            for (std::size_t i = 0; i < kSites.size(); ++i) {
-                (void)trampoline.write_call<5>(base + kSites[i].rva, reinterpret_cast<std::uintptr_t>(kHooks[i]));
+            for (std::size_t i = 0; i < kReleaseSites.size(); ++i) {
+                (void)trampoline.write_call<5>(base + kReleaseSites[i].rva, reinterpret_cast<std::uintptr_t>(kReleaseHooks[i]));
+            }
+            for (std::size_t i = 0; i < kTakeSites.size(); ++i) {
+                (void)trampoline.write_call<5>(base + kTakeSites[i], reinterpret_cast<std::uintptr_t>(kTakeHooks[i]));
             }
             s.installed.store(true, std::memory_order_release);
-            logger::info("Render pass trace hooks installed on {} release calls; inactive until RenderPassTrace is on.", kSites.size());
+            logger::info("Render pass trace hooks installed on {} release and {} take calls; inactive until RenderPassTrace is on.",
+                kReleaseSites.size(), kTakeSites.size());
         } catch (const std::exception& error) {
             logger::error("Render pass trace startup failed: {}", error.what());
         } catch (...) {
@@ -409,18 +509,73 @@ namespace rock_emitters::render_pass_trace
 
     void setEnabled(bool enabled) noexcept
     {
-        if (!state().installed.load(std::memory_order_acquire)) {
+        auto& s = state();
+        if (!s.installed.load(std::memory_order_acquire)) {
             return;
         }
         if (traceEnabled.exchange(enabled, std::memory_order_relaxed) != enabled) {
+            // Releases seen while off are unknown; start the freed set empty.
+            for (auto& slot : s.freed) {
+                slot.pass.store(0, std::memory_order_relaxed);
+            }
             logger::info("Render pass trace {}.", enabled ? "on" : "off");
+        }
+    }
+
+    bool watching() noexcept
+    {
+        return traceEnabled.load(std::memory_order_relaxed) && state().installed.load(std::memory_order_acquire);
+    }
+
+    void checkReplay(void* const* passes, std::uint32_t count) noexcept
+    {
+        auto& s = state();
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const auto pass = reinterpret_cast<std::uintptr_t>(passes[i]);
+            const auto* freed = pass ? findFreed(s, pass) : nullptr;
+            if (!freed) {
+                continue;
+            }
+            s.replayedFreed.fetch_add(1, std::memory_order_relaxed);
+            const auto signature = freed->signature.load(std::memory_order_relaxed);
+            const auto age = static_cast<std::uint32_t>(GetTickCount64()) - freed->tick.load(std::memory_order_relaxed);
+            try {
+                Signature copy{};
+                bool first = signature == kNoSignature && !s.untrackedLogged.exchange(true, std::memory_order_relaxed);
+                {
+                    std::scoped_lock lock(s.mutex);
+                    if (signature < s.signatureCount) {
+                        auto& owner = s.signatures[signature];
+                        first = !owner.replayLogged;
+                        owner.replayLogged = true;
+                        copy = owner;
+                    }
+                }
+                if (!first) {
+                    continue;
+                }
+                PassSample now{};
+                readPass(passes[i], now);
+                if (signature == kNoSignature) {
+                    logger::error("Released render pass replayed: batch pass {}/{} {} released {} ms ago by an untracked caller.", i, count,
+                        passText(now, pass), age);
+                    continue;
+                }
+                logger::error("Released render pass replayed: batch pass {}/{} {} released {} ms ago by #{} phase={} site=0x{:X} ({}) thread={}{}; "
+                              "caller's first pass {}; stack: {}",
+                    i, count, passText(now, pass), age, signature, kPhaseNames[static_cast<std::size_t>(copy.phase)],
+                    kReleaseSites[copy.site].rva, kReleaseSites[copy.site].caller, copy.thread, copy.thread == s.mainThread ? " (main)" : "",
+                    passText(copy.firstPass, copy.firstPassAddress), stackText(copy));
+            } catch (...) {
+                s.failures.fetch_add(1, std::memory_order_relaxed);
+            }
         }
     }
 
     void report() noexcept
     {
         auto& s = state();
-        if (!s.installed.load(std::memory_order_acquire) || !traceEnabled.load(std::memory_order_relaxed)) {
+        if (!watching()) {
             return;
         }
         try {
@@ -428,20 +583,22 @@ namespace rock_emitters::render_pass_trace
             std::array<std::uint64_t, static_cast<std::size_t>(Phase::Count)> delta{};
             std::array<std::pair<std::size_t, std::uint64_t>, kSignatures> repeats{};
             std::size_t repeatCount{};
-            std::uint64_t dropped{}, overflow{}, signatures{};
+            std::uint64_t failures{}, overflow{}, signatures{}, replayed{};
             {
                 std::unique_lock lock(s.mutex, std::try_to_lock);
                 if (!lock || now - s.lastReport < kReportMilliseconds) {
                     return;
                 }
                 s.lastReport = now;
-                s.captureBudget.store(kCapturesPerReport, std::memory_order_relaxed);
                 for (std::size_t i = 0; i < delta.size(); ++i) {
                     const auto total = s.released[i].load(std::memory_order_relaxed);
                     delta[i] = total - s.reported[i];
                     s.reported[i] = total;
                 }
-                dropped = s.dropped.load(std::memory_order_relaxed);
+                const auto replayedTotal = s.replayedFreed.load(std::memory_order_relaxed);
+                replayed = replayedTotal - s.reportedReplayed;
+                s.reportedReplayed = replayedTotal;
+                failures = s.failures.load(std::memory_order_relaxed);
                 overflow = s.overflow;
                 signatures = s.signatureCount;
                 for (std::size_t i = 0; i < s.signatureCount; ++i) {
@@ -452,21 +609,14 @@ namespace rock_emitters::render_pass_trace
                     signature.reported = signature.count;
                 }
             }
-            std::uint64_t any{};
-            for (const auto value : delta) {
-                any += value;
-            }
-            if (!any) {
-                return;
-            }
             std::string detail;
             for (std::size_t i = 0; i < repeatCount; ++i) {
                 detail += std::format("{}#{}+{}", i ? " " : "", repeats[i].first, repeats[i].second);
             }
             logger::info("Render pass releases in {} s: update={} render/main={} render/other={} replay/own={} replay/other={} other-lock={}; "
-                         "stacks={} uncaptured={} overflow={}; logged repeats: {}",
-                kReportMilliseconds / 1000, delta[0], delta[1], delta[2], delta[3], delta[4], delta[5], signatures, dropped, overflow,
-                detail.empty() ? "none" : detail);
+                         "released passes replayed={}; callers={} overflow={} failures={}; logged repeats: {}",
+                kReportMilliseconds / 1000, delta[0], delta[1], delta[2], delta[3], delta[4], delta[5], replayed, signatures, overflow,
+                failures, detail.empty() ? "none" : detail);
         } catch (...) {
         }
     }

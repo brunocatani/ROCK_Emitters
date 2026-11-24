@@ -159,8 +159,8 @@ extern "C" DLLEXPORT bool F4SEAPI F4SEPlugin_Load(
         }
         F4SE::Init(a_f4se, false);
         // One trampoline for every hook of the plugin: the reticle draw and
-        // batch entries and the render pass trace's release calls.
-        F4SE::AllocTrampoline(256);
+        // batch entries and the render pass trace's take and release calls.
+        F4SE::AllocTrampoline(384);
 
         startCrashCapture();
         rock_emitters::render_pass_trace::install();

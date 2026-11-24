@@ -16,6 +16,7 @@
 #include "runtime/ReticleVertexColor.h"
 #include "runtime/ReticleCachePolicy.h"
 #include "runtime/Fo4VrScene.h"
+#include "runtime/RenderPassLifetimeTrace.h"
 #include "support/CrashCapture.h"
 
 #include <DirectXMath.h>
@@ -1123,6 +1124,15 @@ namespace rock_emitters
         void batchHook(void* batch, std::uint8_t alphaState, void* context) noexcept
         {
             auto& s = state();
+            if (render_pass_trace::watching()) {
+                // The same worker-completion barrier the native entry waits on.
+                const auto* traced = static_cast<PacketBatchPrefix*>(batch);
+                s.waitForPackets(traced->job);
+                RenderPassPrefix** passes{};
+                if (traced->groupEnds && traced->groupCount && traced->groupCount <= reticle_batch::maximumPackets &&
+                    read(reinterpret_cast<std::uintptr_t>(traced->job) + 0x3D0, passes) && passes)
+                    render_pass_trace::checkReplay(reinterpret_cast<void* const*>(passes), traced->groupEnds[traced->groupCount - 1]);
+            }
             Sample sample;
             {
                 std::unique_lock lock(s.sampleMutex, std::try_to_lock);
