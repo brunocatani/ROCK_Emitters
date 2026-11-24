@@ -2,8 +2,6 @@
 
 ## 0.7.4
 
-First release.
-
 ### Added
 
 - Laser sights: a weapon with a laser attachment casts a ray from its muzzle,

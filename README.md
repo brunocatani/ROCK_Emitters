@@ -32,7 +32,7 @@ With a weapon in each hand, both sights are corrected, while the laser, the flas
 
 ## Install
 
-Install the zip from [Releases](https://github.com/brunocatani/ROCK_Emitters/releases/latest) with your mod manager.
+ROCK Emitters has no packaged release. This repository is its source, kept as a reference for other mods: [build it](#building-rock-emitters-from-source) to use it.
 
 ### Requirements
 
@@ -43,7 +43,7 @@ Install the zip from [Releases](https://github.com/brunocatani/ROCK_Emitters/rel
 
 ### Files
 
-A mod manager installs these into `Data`:
+The build puts these into the mod folder you configure, under `Data`:
 
 ```text
 F4SE/Plugins/ROCK_Emitters.dll
