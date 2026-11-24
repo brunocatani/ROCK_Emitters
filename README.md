@@ -32,12 +32,12 @@ With a weapon in each hand, both sights are corrected, while the laser, the flas
 
 ## Install
 
-ROCK Emitters has no release yet. This README describes current source.
+Install the zip from [Releases](https://github.com/brunocatani/ROCK_Emitters/releases/latest) with your mod manager.
 
 ### Requirements
 
 - Fallout 4 VR `1.2.72.0` and [F4SEVR](https://f4se.silverlock.org/). The plugin refuses any other game version.
-- [ROCK](https://github.com/brunocatani/ROCK) 1.0 with its requirements. Without ROCK, or with a ROCK older than the one this build was made for, the addon stays off and the game keeps running.
+- [ROCK](https://github.com/brunocatani/ROCK) 1.0.4 or newer with its requirements. Without ROCK, or with a ROCK older than the one this build was made for, the addon stays off and the game keeps running.
 - Optional: Mods Config FO4 VR, the in-game settings menu, to change the settings in the headset.
 - Optional: [RPS UI Framework](https://github.com/brunocatani/RPS_UI_Framework), only for the laser's debug ray.
 
