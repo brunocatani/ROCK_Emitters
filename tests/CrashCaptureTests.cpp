@@ -52,10 +52,26 @@ namespace
 int wmain(int argc, wchar_t** argv)
 {
     using namespace rock_emitters::crash_capture;
-    if (argc == 4 && (std::wstring_view(argv[1]) == L"--child" || std::wstring_view(argv[1]) == L"--read" || std::wstring_view(argv[1]) == L"--clean")) {
+    if (argc == 4 && (std::wstring_view(argv[1]) == L"--child" || std::wstring_view(argv[1]) == L"--read" ||
+        std::wstring_view(argv[1]) == L"--large" || std::wstring_view(argv[1]) == L"--clean")) {
         if (start(L"F:\\no-such-emitters-capture.exe", argv[3]) == ERROR_SUCCESS) return 10;
         if (start(argv[2], argv[3]) != ERROR_SUCCESS) return 11;
         if (std::wstring_view(argv[1]) == L"--clean") return 0;
+        // Like the game: more than 4 GiB of private memory in large and small
+        // ranges. DbgHelp cuts a memory list just below 4 GiB without counting
+        // the data before it, so small ranges fill it past the 32-bit file
+        // offsets. Committed and never touched, they cost commit charge only.
+        // The reserved gap after each one keeps DbgHelp from merging them.
+        if (std::wstring_view(argv[1]) == L"--large") {
+            const auto ranges = [](int count, SIZE_T bytes) {
+                for (int i = 0; i < count; ++i) {
+                    auto* range = VirtualAlloc(nullptr, 2 * bytes, MEM_RESERVE, PAGE_READWRITE);
+                    if (!range || !VirtualAlloc(range, bytes, MEM_COMMIT, PAGE_READWRITE)) return false;
+                }
+                return true;
+            };
+            if (!ranges(1800, 2u << 20) || !ranges(12000, 64u << 10)) return 24;
+        }
         weaponChanged(123); weaponChanged(456);
         renderActivity(RenderActivity::QualificationReset, 0x12345678);
         if (!ignoredRead()) return 12;
@@ -69,12 +85,13 @@ int wmain(int argc, wchar_t** argv)
         return caught ? 0 : 14;
     }
     const bool readTest = argc == 4 && std::wstring_view(argv[3]) == L"--read-test";
-    if (argc != 3 && !readTest) return 1;
+    const bool largeTest = argc == 4 && std::wstring_view(argv[3]) == L"--large-test";
+    if (argc != 3 && !readTest && !largeTest) return 1;
     const auto output = std::filesystem::path(argv[2]) / (std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
     std::filesystem::create_directories(output);
     wchar_t self[32768]{};
     GetModuleFileNameW(nullptr, self, static_cast<DWORD>(std::size(self)));
-    std::wstring command = L"\"" + std::wstring(self) + (readTest ? L"\" --read \"" : L"\" --child \"") + argv[1] + L"\" \"" + output.wstring() + L"\"";
+    std::wstring command = L"\"" + std::wstring(self) + (readTest ? L"\" --read \"" : largeTest ? L"\" --large \"" : L"\" --child \"") + argv[1] + L"\" \"" + output.wstring() + L"\"";
     STARTUPINFOW startup{sizeof(startup)}; PROCESS_INFORMATION process{};
     if (!require(CreateProcessW(self, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &startup, &process) != FALSE, "Cannot launch capture test child")) return 2;
     CloseHandle(process.hThread);
@@ -118,7 +135,7 @@ int wmain(int argc, wchar_t** argv)
         context->Rip == exception->ExceptionRecord.ExceptionAddress && !(context->ContextFlags & 0x40) &&
         (readTest ? exception->ExceptionRecord.ExceptionInformation[1] == 0x10 : context->Rcx == context->Rip),
         "Dump context describes capture code instead of the actual invalid call")) return 7;
-    if (!require(MiniDumpReadDumpStream(bytes.data(), MemoryListStream, &directory, &stream, &size) != FALSE, "Dump lacks private heap memory")) return 8;
+    if (!require(MiniDumpReadDumpStream(bytes.data(), MemoryListStream, &directory, &stream, &size) != FALSE, "Dump lacks a memory list")) return 8;
     const auto* memory = static_cast<const MINIDUMP_MEMORY_LIST*>(stream);
     bool found = false;
     for (ULONG i = 0; i < memory->NumberOfMemoryRanges; ++i) {

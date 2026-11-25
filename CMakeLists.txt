@@ -262,6 +262,8 @@ if(BUILD_ROCK_EMITTERS_TESTS)
     "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests")
   add_test(NAME ROCKEmittersCleanupReadCaptureTests COMMAND "$<TARGET_FILE:ROCKEmittersCrashCaptureTests>"
     "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests" --read-test)
+  add_test(NAME ROCKEmittersLargeProcessCaptureTests COMMAND "$<TARGET_FILE:ROCKEmittersCrashCaptureTests>"
+    "$<TARGET_FILE:ROCK_Emitters_CrashCapture>" "${BUILD_DIR}/crash-capture-tests" --large-test)
 
   add_executable(ROCKEmittersWeaponEmitterTests "${ROOT_DIR}/tests/WeaponEmitterPolicyTests.cpp")
   target_compile_features(ROCKEmittersWeaponEmitterTests PRIVATE cxx_std_23)

@@ -98,8 +98,11 @@ int wmain(int argc, wchar_t** argv)
         Handle dump{CreateFileW((prefix.wstring() + L".dmp").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr)};
         DWORD result = ERROR_SUCCESS;
         if (dump.value == INVALID_HANDLE_VALUE) result = GetLastError();
+        // Every thread's stack and the memory those stacks point to. Never all
+        // private memory: the game holds more than a minidump's 32-bit file
+        // offsets reach, and DbgHelp then fails the whole dump (E_INVALIDARG).
         else if (!MiniDumpWriteDump(parent.value, pid, dump.value,
-            static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithPrivateReadWriteMemory | MiniDumpWithThreadInfo | MiniDumpWithFullMemoryInfo | MiniDumpIgnoreInaccessibleMemory),
+            static_cast<MINIDUMP_TYPE>(MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithThreadInfo | MiniDumpWithFullMemoryInfo | MiniDumpIgnoreInaccessibleMemory),
             &exception, &streams, nullptr)) result = GetLastError();
         char status[128]{};
         snprintf(status, sizeof(status), "MiniDumpWriteDump result=%lu; complete=%s\r\n", result, result ? "false" : "true");
