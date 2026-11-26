@@ -272,8 +272,8 @@
       ]
     },
     {
-      "pageDisplayName": "Diagnostics",
-      "help": "Debug drawing and extra logs, for finding a problem. Leave them off for normal play.",
+      "pageDisplayName": "Developer",
+      "help": "ROCK Emitters' developer options: debug drawing and extra logs, for finding a problem. Leave them off for normal play.",
       "enabledWhen": { "setting": "enabled", "equals": true },
       "content": [
         {
