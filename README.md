@@ -1,8 +1,10 @@
 # ROCK Emitters
 
-[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg?style=flat-square)](LICENSE)
+[![License: personal mod](https://img.shields.io/badge/license-personal%20mod-orange.svg?style=flat-square)](LICENSE)
 
 > A Fallout 4 VR addon for ROCK that makes the things mounted on your weapon work in VR: laser sights put a dot where the muzzle points, weapon flashlights light the scene, and optic reticles stay on the point you will hit.
+
+**ROCK Emitters is a personal mod.** It is not on Nexus Mods and will not be released there. It has no packaged release and no support: this repository is its source, and you build and use it at your own risk. You may use its code in your own mods. You may not release it, or bundle it into your own mod, mod list or pack, without the author's explicit permission. See [License](#license).
 
 ## Table of Contents
 
@@ -176,4 +178,11 @@ Thanks to [Arthur](https://github.com/ArthurHub) for [F4VR-ImmersiveFlashlight](
 
 ## License
 
-[GNU GPL v3 only (GPL-3.0-only)](LICENSE).
+[Personal Mod License](LICENSE): the GNU GPL v3's terms with two added rules. In short:
+
+- You may read, build, run and change ROCK Emitters for yourself.
+- You may copy parts of its code into a different mod of your own. Those parts are then under the GNU GPL v3.
+- You may not release ROCK Emitters, a build of it or a renamed or repackaged version of it, on Nexus Mods or any other mod site, mod list, collection or pack, without the author's explicit permission.
+- You may not bundle it into your own mod, mod list or pack without that permission. Name it as a requirement and link to this repository.
+
+The license text decides; this summary does not replace it. The flashlight texture named in the credits keeps its own license.
