@@ -4,7 +4,7 @@
 
 > A Fallout 4 VR addon for ROCK that makes the things mounted on your weapon work in VR: laser sights put a dot where the muzzle points, weapon flashlights light the scene, and optic reticles stay on the point you will hit.
 
-**ROCK Emitters is a personal mod.** It is not on Nexus Mods and will not be released there. It has no packaged release and no support: this repository is its source, and you build and use it at your own risk. You may use its code in your own mods. You may not release it, or bundle it into your own mod, mod list or pack, without the author's explicit permission. See [License](#license).
+**ROCK Emitters is a personal mod.** The author will not release it on Nexus Mods, so do not expect it there: what is in this repository is all that is provided. It has no packaged release and no support, and you build and use it at your own risk. You may use its code in your own mods. You may not release it, or bundle it into your own mod, mod list or pack, without the author's explicit permission. See [License](#license).
 
 ## Table of Contents
 
